@@ -214,7 +214,7 @@ IRS_FORCE_INLINE PgTypeInfo MapType(const duckdb::LogicalType& type,
     }
     return {builtin.array, -1, typmod};
   };
-  if (duckdb::ExtensionTypeInfo::IsDomain(type.GetExtensionInfo())) {
+  if (type.IsDomain()) {
     const auto oid = static_cast<uint32_t>(*UserTypeOid(type));
     if (in_array) {
       return {static_cast<uint32_t>(TypeArrayOid(oid)), -1, -1};

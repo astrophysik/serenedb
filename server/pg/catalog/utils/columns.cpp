@@ -144,6 +144,27 @@ const duckdb::vector<duckdb::unique_ptr<duckdb::Constraint>>* ConstraintsOf(
   return nullptr;
 }
 
+std::optional<OwnedConstraint> FindConstraint(const Session& session,
+                                              uint64_t oid) {
+  if (!session.database || oid == kInvalidOid) {
+    return std::nullopt;
+  }
+  auto owner = session.database->LookupOwner(*session.transaction, oid);
+  const auto* constraints = owner ? ConstraintsOf(*owner) : nullptr;
+  if (!constraints) {
+    return std::nullopt;
+  }
+  const auto found = absl::c_find_if(
+    *constraints,
+    [&](const duckdb::unique_ptr<duckdb::Constraint>& constraint) {
+      return constraint->oid == oid && IsPgConstraint(constraint);
+    });
+  if (found == constraints->end()) {
+    return std::nullopt;
+  }
+  return OwnedConstraint{*owner, **found};
+}
+
 std::vector<const duckdb::ParsedExpression*> IndexExpressions(
   const duckdb::IndexCatalogEntry& index) {
   return MapIndexExpressions<const duckdb::ParsedExpression*>(

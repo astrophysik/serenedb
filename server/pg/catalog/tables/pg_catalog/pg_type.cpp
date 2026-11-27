@@ -81,9 +81,16 @@ constexpr SystemFact kBuiltinFacts[] = {
 const BuiltinType kComposite = *FindBuiltinRowType(kPgClassTable);
 constexpr BuiltinType kArray = *FindByOid(kBuiltinTypes, kInt4Array);
 constexpr BuiltinType kDomain = *FindByOid(kBuiltinTypes, kCardinalNumber);
-constexpr BuiltinType kEnumBase{.category = 'E',
-                                .output = static_cast<int32_t>(kEnumOut),
-                                .send = static_cast<int32_t>(kEnumSend)};
+constexpr BuiltinType kEnum{.len = 4,
+                            .byval = true,
+                            .type = 'e',
+                            .category = 'E',
+                            .input = static_cast<int32_t>(kEnumIn),
+                            .output = static_cast<int32_t>(kEnumOut),
+                            .receive = static_cast<int32_t>(kEnumRecv),
+                            .send = static_cast<int32_t>(kEnumSend),
+                            .align = 'i',
+                            .storage = 'p'};
 
 consteval auto TypeColumns(auto base, auto align) {
   return std::tuple{
@@ -125,7 +132,7 @@ class UserType {
     if (!_builtin) {
       const auto id = _entry.user_type.id();
       if (_entry.domain_info && id == duckdb::LogicalTypeId::ENUM) {
-        _builtin = &kEnumBase;
+        _builtin = &kEnum;
       } else if (_entry.domain_info && duckdb::StructType::IsStruct(id)) {
         _builtin = &kComposite;
       } else {
@@ -212,16 +219,9 @@ class PgType final : public SystemTableScan<kPgTypeSql> {
       [](const auto& type) { return NonEmpty(type.default_text); }));
 
   static constexpr auto kEnumType = Shape<kSql, const UserType>(
-    kUserTypeColumns, kTypeTraits, Col<"typlen">([](const auto&) { return 4; }),
-    Col<"typbyval">([](const auto&) { return true; }),
-    Col<"typtype">([](const auto&) { return 'e'; }),
-    Col<"typcategory">([](const auto&) { return 'E'; }),
-    Col<"typinput">([](const auto&) { return kEnumIn; }),
-    Col<"typoutput">([](const auto&) { return kEnumOut; }),
-    Col<"typreceive">([](const auto&) { return kEnumRecv; }),
-    Col<"typsend">([](const auto&) { return kEnumSend; }),
-    Col<"typalign">([](const auto&) { return 'i'; }),
-    Col<"typstorage">([](const auto&) { return 'p'; }),
+    kUserTypeColumns, kTypeTraits,
+    TypeColumns([](const auto&) -> const BuiltinType& { return kEnum; },
+                [](const auto&) { return kEnum.align; }),
     Col<"typtypmod">([](const auto&) { return -1; }));
 
   static constexpr auto kStructType = Shape<kSql, const UserType>(

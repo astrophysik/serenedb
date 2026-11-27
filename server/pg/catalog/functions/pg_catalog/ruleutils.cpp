@@ -245,32 +245,14 @@ std::string ForeignKeyDefinition(const Session& session,
 }
 
 Definition ConstraintDefinition(const Session& session, int64_t oid) {
-  if (!session.database) {
+  const auto found = FindConstraint(session, static_cast<uint64_t>(oid));
+  if (!found) {
     return std::nullopt;
   }
-
-  const auto owner = session.database->LookupOwner(
-    *session.transaction, static_cast<duckdb::idx_t>(oid));
-  if (!owner) {
-    return std::nullopt;
-  }
-  const auto* constraints = ConstraintsOf(*owner);
-  if (!constraints) {
-    return std::nullopt;
-  }
-  const auto found = absl::c_find_if(
-    *constraints,
-    [&](const duckdb::unique_ptr<duckdb::Constraint>& constraint) {
-      return constraint->oid == static_cast<duckdb::idx_t>(oid) &&
-             IsPgConstraint(constraint);
-    });
-  if (found == constraints->end()) {
-    return std::nullopt;
-  }
-  const auto* table = owner->type == duckdb::CatalogType::TABLE_ENTRY
-                        ? &owner->Cast<duckdb::TableCatalogEntry>()
+  const auto* table = found->owner.type == duckdb::CatalogType::TABLE_ENTRY
+                        ? &found->owner.Cast<duckdb::TableCatalogEntry>()
                         : nullptr;
-  const auto& constraint = **found;
+  const auto& constraint = found->constraint;
   std::string definition;
   switch (constraint.type) {
     case duckdb::ConstraintType::CHECK: {

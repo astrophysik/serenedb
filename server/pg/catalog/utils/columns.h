@@ -99,6 +99,14 @@ inline bool IsPgConstraint(
 const duckdb::vector<duckdb::unique_ptr<duckdb::Constraint>>* ConstraintsOf(
   const duckdb::CatalogEntry& owner);
 
+struct OwnedConstraint {
+  duckdb::CatalogEntry& owner;
+  const duckdb::Constraint& constraint;
+};
+
+std::optional<OwnedConstraint> FindConstraint(const Session& session,
+                                              uint64_t oid);
+
 inline auto KeyIndexes(const duckdb::TableCatalogEntry& table) {
   return table.GetConstraints() |
          std::views::filter(

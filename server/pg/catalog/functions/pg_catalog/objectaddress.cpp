@@ -272,33 +272,24 @@ ObjectIdentity IdentifyRole(const Session& session, uint64_t oid) {
 }
 
 ObjectIdentity IdentifyConstraint(const Session& session, uint64_t oid) {
-  if (!session.database || oid == kInvalidOid) {
+  const auto found = FindConstraint(session, oid);
+  if (!found) {
     return Missing("constraint");
   }
-  const auto owner = session.database->LookupOwner(*session.transaction, oid);
-  const auto* constraints = owner ? ConstraintsOf(*owner) : nullptr;
-  if (!constraints) {
-    return Missing("constraint");
-  }
-  const auto constraint = absl::c_find_if(
-    *constraints,
-    [&](const auto& constraint) { return constraint->oid == oid; });
-  if (constraint == constraints->end()) {
-    return Missing("constraint");
-  }
-  const auto [schema, owner_name] = NameOf(*session.transaction, *owner);
-  if (owner->type == duckdb::CatalogType::TYPE_ENTRY) {
-    const auto& name = (*constraint)->constraint_name;
+  auto& owner = found->owner;
+  const auto [schema, owner_name] = NameOf(*session.transaction, owner);
+  if (owner.type == duckdb::CatalogType::TYPE_ENTRY) {
+    const auto& name = found->constraint.constraint_name;
     return ObjectIdentity{
       .type = "domain constraint",
       .description = absl::StrCat("constraint ", name),
       .schema = std::string{schema},
       .identity = absl::StrCat(QuoteIdentifier(name), " on ",
                                QualifiedOutName(schema, owner_name))};
-  } else if (owner->type == duckdb::CatalogType::TABLE_ENTRY) {
-    const auto& table = owner->Cast<duckdb::TableCatalogEntry>();
+  } else if (owner.type == duckdb::CatalogType::TABLE_ENTRY) {
+    const auto& table = owner.Cast<duckdb::TableCatalogEntry>();
     const auto name =
-      absl::StrJoin(ConstraintName(table, **constraint).parts, "");
+      absl::StrJoin(ConstraintName(table, found->constraint).parts, "");
     return ObjectIdentity{
       .type = "table constraint",
       .description = absl::StrCat("constraint ", name, " on table ",

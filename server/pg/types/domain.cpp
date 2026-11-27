@@ -33,6 +33,7 @@
 #include <duckdb/execution/expression_executor.hpp>
 #include <duckdb/function/cast/default_casts.hpp>
 #include <duckdb/planner/binder.hpp>
+#include <iresearch/utils/assert.hpp>
 #include <iresearch/utils/pg/errcodes.hpp>
 #include <iresearch/utils/pg/sql_exception_macro.hpp>
 #include <string>
@@ -76,9 +77,10 @@ struct DomainCastLocalState : duckdb::FunctionLocalState {
   duckdb::VectorCache check_result_cache;
 };
 
-duckdb::unique_ptr<DomainCastLocalState> CreateDomainCastLocalState(
-  const DomainCastData& data,
-  duckdb::optional_ptr<duckdb::ClientContext> context) {
+duckdb::unique_ptr<duckdb::FunctionLocalState> InitDomainCastLocalState(
+  duckdb::CastLocalStateParameters& parameters) {
+  const auto& data = parameters.cast_data->Cast<DomainCastData>();
+  auto context = parameters.context;
   auto state = duckdb::make_uniq<DomainCastLocalState>();
   if (data.base_cast.HasInitLocalState()) {
     duckdb::CastLocalStateParameters base_parameters(
@@ -100,12 +102,6 @@ duckdb::unique_ptr<DomainCastLocalState> CreateDomainCastLocalState(
       duckdb::Allocator::Get(*context), duckdb::LogicalType::BOOLEAN};
   }
   return state;
-}
-
-duckdb::unique_ptr<duckdb::FunctionLocalState> InitDomainCastLocalState(
-  duckdb::CastLocalStateParameters& parameters) {
-  return CreateDomainCastLocalState(
-    parameters.cast_data->Cast<DomainCastData>(), parameters.context);
 }
 
 class DomainViolations {
@@ -185,17 +181,11 @@ void CheckConstraints(const DomainCastData& data, DomainCastLocalState& state,
 bool DomainCast(duckdb::Vector& source, duckdb::Vector& result,
                 duckdb::idx_t count, duckdb::CastParameters& parameters) {
   const auto& data = parameters.cast_data->Cast<DomainCastData>();
-  duckdb::unique_ptr<DomainCastLocalState> owned_state;
-  DomainCastLocalState* state = nullptr;
-  if (parameters.local_state) {
-    state = &parameters.local_state->Cast<DomainCastLocalState>();
-  } else {
-    owned_state = CreateDomainCastLocalState(data, parameters.context);
-    state = owned_state.get();
-  }
+  SDB_ASSERT(parameters.local_state);
+  auto& state = parameters.local_state->Cast<DomainCastLocalState>();
 
   duckdb::CastParameters base_parameters(
-    parameters, data.base_cast.GetCastData(), state->base_state.get());
+    parameters, data.base_cast.GetCastData(), state.base_state.get());
   duckdb::Vector value(data.base_type, count);
   const bool base_ok =
     data.base_cast.Cast(source, value, count, base_parameters);
@@ -206,7 +196,7 @@ bool DomainCast(duckdb::Vector& source, duckdb::Vector& result,
     CheckNotNull(data, result, count, violations);
   }
   if (!data.checks.empty()) {
-    CheckConstraints(data, *state, value, count, violations);
+    CheckConstraints(data, state, value, count, violations);
   }
   return base_ok && violations.AllOk();
 }
@@ -214,8 +204,7 @@ bool DomainCast(duckdb::Vector& source, duckdb::Vector& result,
 duckdb::BoundCastInfo BindDomainCast(duckdb::BindCastInput& input,
                                      const duckdb::LogicalType& source,
                                      const duckdb::LogicalType& target) {
-  if (!duckdb::ExtensionTypeInfo::IsDomain(target.GetExtensionInfo()) ||
-      !input.context) {
+  if (!target.IsDomain() || !input.context) {
     return duckdb::BoundCastInfo(nullptr);
   }
   auto& context = *input.context;
@@ -226,8 +215,7 @@ duckdb::BoundCastInfo BindDomainCast(duckdb::BindCastInput& input,
   }
 
   std::vector<const duckdb::TypeCatalogEntry*> chain{domain.get()};
-  while (duckdb::ExtensionTypeInfo::IsDomain(
-    chain.back()->domain_info->base_type.GetExtensionInfo())) {
+  while (chain.back()->domain_info->base_type.IsDomain()) {
     auto base = duckdb::TypeCatalogEntry::TryGetDomain(
       context, chain.back()->domain_info->base_type);
     if (!base) {

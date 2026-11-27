@@ -81,6 +81,7 @@
 #include "catalog/entry/search_table.h"
 #include "catalog/schema.h"
 #include "pg/catalog/functions/pg_catalog/objectaddress.h"
+#include "pg/catalog/utils/columns.h"
 #include "pg/connection_context.h"
 
 namespace sdb::catalog {
@@ -124,10 +125,9 @@ int32_t Attnum(const duckdb::CatalogEntry& table,
 
 int64_t ConstraintPosition(const duckdb::CatalogEntry& entry,
                            const duckdb::Identifier& name) {
-  const auto& constraints =
-    entry.type == duckdb::CatalogType::TYPE_ENTRY
-      ? entry.Cast<duckdb::TypeCatalogEntry>().domain_info->constraints
-      : entry.Cast<duckdb::TableCatalogEntry>().GetConstraints();
+  const auto* found = pg::ConstraintsOf(entry);
+  SDB_ASSERT(found);
+  const auto& constraints = *found;
   return absl::c_find_if(constraints,
                          [&](const auto& constraint) {
                            return constraint->constraint_name ==
