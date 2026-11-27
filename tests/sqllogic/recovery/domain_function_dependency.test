@@ -102,3 +102,56 @@ ALTER DOMAIN d_dfr DROP CONSTRAINT d_dfr_pos;
 connection after_checkpoint
 statement ok
 DROP FUNCTION f_dfr_check(int4);
+
+connection after_checkpoint
+statement ok
+CREATE FUNCTION f_dfr_cascade(x int4) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT x > 0';
+
+connection after_checkpoint
+statement ok
+CREATE DOMAIN d_dfr_cascade AS int4
+  CONSTRAINT d_dfr_cascade_pos CHECK (f_dfr_cascade(VALUE))
+  CONSTRAINT d_dfr_cascade_lt CHECK (VALUE < 100);
+
+connection after_checkpoint
+statement ok
+CREATE TABLE t_dfr_cascade (v d_dfr_cascade);
+
+connection after_checkpoint
+statement ok
+INSERT INTO t_dfr_cascade VALUES (5);
+
+connection after_checkpoint
+statement ok
+SET sdb_faults = 'crash_on_packet';
+
+connection after_checkpoint
+query error connection closed
+SELECT 1;
+
+
+connection after_cascade_crash
+query ok retry $RETRY_ATTEMPTS backoff $BACKOFF_DURATION
+SELECT 1;
+----
+?column?
+1
+
+
+connection after_cascade_crash
+statement ok
+DROP FUNCTION f_dfr_cascade(int4) CASCADE;
+
+connection after_cascade_crash
+query
+SELECT conname FROM pg_constraint WHERE contypid = 'd_dfr_cascade'::regtype ORDER BY conname;
+----
+conname
+d_dfr_cascade_lt
+
+connection after_cascade_crash
+query
+SELECT v FROM t_dfr_cascade;
+----
+v
+5
