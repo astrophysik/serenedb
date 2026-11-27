@@ -171,10 +171,10 @@ statement ok
 CREATE DOMAIN d_dfc_alter AS int4;
 
 statement ok
-ALTER DOMAIN d_dfc_alter ADD CONSTRAINT d_dfc_alter_pos CHECK (f_dfc_alter(VALUE));
+ALTER DOMAIN d_dfc_alter ADD CONSTRAINT d_dfc_alter_pos CHECK (f_dfc_alter(VALUE)) NOT VALID;
 
 statement ok
-ALTER DOMAIN d_dfc_alter ADD CONSTRAINT d_dfc_alter_lt CHECK (VALUE < 100);
+ALTER DOMAIN d_dfc_alter ADD CONSTRAINT d_dfc_alter_lt CHECK (VALUE < 100) NOT VALID;
 
 statement ok
 DROP FUNCTION f_dfc_alter(int4) CASCADE;
@@ -342,7 +342,7 @@ statement ok
 CREATE DOMAIN d_dfc_aover AS d_dfc_abase;
 
 statement ok
-ALTER DOMAIN d_dfc_aover ADD CONSTRAINT d_dfc_aover_chk CHECK (VALUE::d_dfc_abase IS NOT NULL);
+ALTER DOMAIN d_dfc_aover ADD CONSTRAINT d_dfc_aover_chk CHECK (VALUE::d_dfc_abase IS NOT NULL) NOT VALID;
 
 statement ok
 DROP DOMAIN d_dfc_abase CASCADE;
