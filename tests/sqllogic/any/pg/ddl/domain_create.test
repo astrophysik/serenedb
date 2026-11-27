@@ -114,3 +114,27 @@ CREATE TYPE t_dom_alias_arr AS d_fn[];
 onlyif serenedb
 statement error
 SELECT ARRAY[-1]::t_dom_alias_arr;
+
+# CREATE DOMAIN looks up the functions of its CHECK on the search_path of the session, not in the schema of the
+# domain.
+
+statement ok
+CREATE SCHEMA s_dq;
+
+statement ok
+CREATE FUNCTION s_dq.f_dq(x int4) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT x > 0';
+
+statement ok
+CREATE FUNCTION f_dq(x int4) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT x < 0';
+
+statement ok
+CREATE DOMAIN s_dq.d_dq AS int4 CHECK (f_dq(VALUE));
+
+query
+SELECT (-1)::s_dq.d_dq AS v;
+----
+v
+-1
+
+statement error
+SELECT 1::s_dq.d_dq;

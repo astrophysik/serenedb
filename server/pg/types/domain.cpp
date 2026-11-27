@@ -24,7 +24,6 @@
 #include <absl/strings/str_format.h>
 
 #include <duckdb/catalog/catalog_entry/type_catalog_entry.hpp>
-#include <duckdb/catalog/catalog_search_path.hpp>
 #include <duckdb/common/allocator.hpp>
 #include <duckdb/common/exception.hpp>
 #include <duckdb/common/extension_type_info.hpp>
@@ -33,11 +32,7 @@
 #include <duckdb/common/types/vector_cache.hpp>
 #include <duckdb/execution/expression_executor.hpp>
 #include <duckdb/function/cast/default_casts.hpp>
-#include <duckdb/parser/column_definition.hpp>
-#include <duckdb/parser/column_list.hpp>
-#include <duckdb/parser/constraints/check_constraint.hpp>
 #include <duckdb/planner/binder.hpp>
-#include <duckdb/planner/expression_binder/check_binder.hpp>
 #include <iresearch/utils/pg/errcodes.hpp>
 #include <iresearch/utils/pg/sql_exception_macro.hpp>
 #include <string>
@@ -59,9 +54,9 @@ struct DomainCastData : duckdb::BoundCastData {
   duckdb::unique_ptr<duckdb::BoundCastData> Copy() const override {
     auto result = duckdb::make_uniq<DomainCastData>(base_cast.Copy(), base_type,
                                                     domain_name, not_null);
-    result->check_names = check_names;
     for (const auto& check : checks) {
-      result->checks.push_back(check->Copy());
+      result->checks.push_back(
+        duckdb::BoundDomainCheck{check.name, check.expression->Copy()});
     }
     return result;
   }
@@ -70,8 +65,7 @@ struct DomainCastData : duckdb::BoundCastData {
   duckdb::LogicalType base_type;
   std::string domain_name;
   bool not_null;
-  duckdb::vector<std::string> check_names;
-  duckdb::vector<duckdb::unique_ptr<duckdb::Expression>> checks;
+  duckdb::vector<duckdb::BoundDomainCheck> checks;
 };
 
 struct DomainCastLocalState : duckdb::FunctionLocalState {
@@ -97,8 +91,10 @@ duckdb::unique_ptr<DomainCastLocalState> CreateDomainCastLocalState(
         "CHECK constraints of domain %s need a client context",
         data.domain_name);
     }
-    state->executor =
-      duckdb::make_uniq<duckdb::ExpressionExecutor>(*context, data.checks);
+    state->executor = duckdb::make_uniq<duckdb::ExpressionExecutor>(*context);
+    for (const auto& check : data.checks) {
+      state->executor->AddExpression(*check.expression);
+    }
     state->chunk.InitializeEmpty({data.base_type});
     state->check_result_cache = duckdb::VectorCache{
       duckdb::Allocator::Get(*context), duckdb::LogicalType::BOOLEAN};
@@ -180,7 +176,7 @@ void CheckConstraints(const DomainCastData& data, DomainCastLocalState& state,
       violations.Report(row, ERRCODE_CHECK_VIOLATION, [&] {
         return absl::StrFormat(
           "value for domain %s violates check constraint \"%s\"",
-          data.domain_name, data.check_names[check]);
+          data.domain_name, data.checks[check].name);
       });
     }
   }
@@ -213,38 +209,6 @@ bool DomainCast(duckdb::Vector& source, duckdb::Vector& result,
     CheckConstraints(data, *state, value, count, violations);
   }
   return base_ok && violations.AllOk();
-}
-
-void BindDomainChecks(duckdb::ClientContext& context,
-                      const duckdb::TypeCatalogEntry& domain,
-                      DomainCastData& data) {
-  const auto& catalog_name = domain.ParentCatalog().GetName();
-  const auto schema_name = domain.ParentSchemaName();
-  duckdb::vector<duckdb::CatalogSearchEntry> search_path;
-  search_path.emplace_back(catalog_name, schema_name);
-  if (schema_name != duckdb::Identifier::DefaultSchema()) {
-    search_path.emplace_back(catalog_name, duckdb::Identifier::DefaultSchema());
-  }
-  auto binder = duckdb::Binder::CreateBinder(context);
-  binder->EntryRetriever().SetSearchPath(std::move(search_path));
-
-  duckdb::ColumnList columns;
-  columns.AddColumn(
-    duckdb::ColumnDefinition(duckdb::Identifier("value"), data.base_type));
-  duckdb::physical_index_set_t bound_columns;
-  duckdb::CheckBinder check_binder(*binder, context, domain.name, columns,
-                                   bound_columns);
-  check_binder.target_type = duckdb::LogicalType::BOOLEAN;
-
-  for (const auto& constraint : domain.domain_info->constraints) {
-    if (constraint->type != duckdb::ConstraintType::CHECK) {
-      continue;
-    }
-    auto expression =
-      constraint->Cast<duckdb::CheckConstraint>().expression->Copy();
-    data.checks.push_back(check_binder.Bind(expression));
-    data.check_names.push_back(constraint->constraint_name);
-  }
 }
 
 duckdb::BoundCastInfo BindDomainCast(duckdb::BindCastInput& input,
@@ -285,7 +249,12 @@ duckdb::BoundCastInfo BindDomainCast(duckdb::BindCastInput& input,
     std::move(base_cast), base_type, domain->name.GetIdentifierName(),
     not_null);
   for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-    BindDomainChecks(context, **it, *data);
+    const auto& link = **it;
+    for (auto& check : duckdb::Binder::CreateBinder(context)->BindDomainChecks(
+           link.ParentSchema(context), link.name, *link.domain_info,
+           base_type)) {
+      data->checks.push_back(std::move(check));
+    }
   }
 
   duckdb::BoundCastInfo result(DomainCast, std::move(data),

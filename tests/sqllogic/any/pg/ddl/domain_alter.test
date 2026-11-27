@@ -431,6 +431,18 @@ DROP TYPE e_dfd;
 statement error
 DROP DOMAIN d_dfd;
 
+statement ok
+CREATE TYPE e_dfd_arr AS ENUM ('a', 'b');
+
+statement ok
+CREATE DOMAIN d_dfd_arr AS e_dfd_arr[];
+
+statement ok
+ALTER DOMAIN d_dfd_arr ADD CONSTRAINT d_dfd_arr_nn CHECK (VALUE IS NOT NULL) NOT VALID;
+
+statement error
+DROP TYPE e_dfd_arr;
+
 # A virtual generated column cannot have a domain type, nor an array of one. A stored one can, and its
 # values are checked.
 
