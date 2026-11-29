@@ -122,8 +122,8 @@ class UserType {
   }
 
   uint32_t BaseTypeOid() const {
-    if (_entry.domain_info) {
-      return CatalogLogical2Pg(_entry.domain_info->base_type).oid;
+    if (_entry.IsDomain()) {
+      return CatalogLogical2Pg(_entry.domain_info.base_type).oid;
     }
     return Base().oid;
   }
@@ -248,16 +248,14 @@ class PgType final : public SystemTableScan<kPgTypeSql> {
     Col<"typtypmod">([](const auto& row) { return row.Base().typmod; }),
     Col<"typndims">([](const auto& row) { return row.Base().ndims; }),
     Col<"typcollation">([](const auto& row) { return row.Base().collation; }),
-    Col<"typnotnull">([](const auto& row) {
-      const auto& domain = row.Entry().domain_info;
-      return domain && domain->IsNotNull();
-    }),
+    Col<"typnotnull">(
+      [](const auto& row) { return row.Entry().domain_info.IsNotNull(); }),
     Col<"typdefault">([](const auto& row) -> std::optional<std::string> {
-      const auto& domain = row.Entry().domain_info;
-      if (!domain || !domain->default_value) {
+      const auto& value = row.Entry().domain_info.default_value;
+      if (!value) {
         return std::nullopt;
       }
-      return domain->default_value->ToString();
+      return value->ToString();
     }));
 
   static constexpr auto kRowType = Shape<kSql, const duckdb::CatalogEntry>(
@@ -305,8 +303,8 @@ class PgType final : public SystemTableScan<kPgTypeSql> {
     const UserType type{entry};
     const auto id = entry.user_type.id();
     const auto array = Visible(TypeArrayOid(entry.oid));
-    if (entry.domain_info || (id != duckdb::LogicalTypeId::ENUM &&
-                              !duckdb::StructType::IsStruct(id))) {
+    if (entry.IsDomain() || (id != duckdb::LogicalTypeId::ENUM &&
+                             !duckdb::StructType::IsStruct(id))) {
       Emit<kDomainType>(type, Visible(entry.oid));
       Emit<kArrayType>({entry, entry.oid, char{}, &type, _arrays}, array);
     } else if (id == duckdb::LogicalTypeId::ENUM) {

@@ -215,22 +215,22 @@ duckdb::BoundCastInfo BindDomainCast(duckdb::BindCastInput& input,
   }
 
   std::vector<const duckdb::TypeCatalogEntry*> chain{domain.get()};
-  while (chain.back()->domain_info->base_type.IsDomain()) {
+  while (chain.back()->domain_info.base_type.IsDomain()) {
     auto base = duckdb::TypeCatalogEntry::TryGetDomain(
-      context, chain.back()->domain_info->base_type);
+      context, chain.back()->domain_info.base_type);
     if (!base) {
       throw duckdb::InternalException("base domain of %s is not found",
                                       chain.back()->name.GetIdentifierName());
     }
     chain.push_back(base.get());
   }
-  const auto& base_type = chain.back()->domain_info->base_type;
+  const auto& base_type = chain.back()->domain_info.base_type;
   if (base_type.id() == duckdb::LogicalTypeId::INVALID) {
     throw duckdb::InternalException("domain %s has no base type",
                                     chain.back()->name.GetIdentifierName());
   }
   const bool not_null = absl::c_any_of(
-    chain, [](const auto* entry) { return entry->domain_info->IsNotNull(); });
+    chain, [](const auto* entry) { return entry->domain_info.IsNotNull(); });
 
   auto base_cast = input.GetCastFunction(source, base_type);
   auto data = duckdb::make_uniq<DomainCastData>(
@@ -239,7 +239,7 @@ duckdb::BoundCastInfo BindDomainCast(duckdb::BindCastInput& input,
   for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
     const auto& link = **it;
     for (auto& check : duckdb::Binder::CreateBinder(context)->BindDomainChecks(
-           link.ParentSchema(context), link.name, *link.domain_info,
+           link.ParentSchema(context), link.name, link.domain_info,
            base_type)) {
       data->checks.push_back(std::move(check));
     }

@@ -307,16 +307,17 @@ class PgDepend final : public SystemTableScan<kPgDependSql> {
     Namespace(type);
     Depend(kPgTypeTable, TypeArrayOid(type.oid), 0, kPgTypeTable, type.oid, 0,
            'i');
-    if (const auto& domain = type.domain_info) {
+    if (type.IsDomain()) {
+      const auto& domain = type.domain_info;
       if (Allows<"deptype">('a')) {
-        for (const auto& constraint : domain->constraints) {
+        for (const auto& constraint : domain.constraints) {
           if (IsPgConstraint(constraint)) {
             Depend(kPgConstraintTable, constraint->oid, 0, kPgTypeTable,
                    type.oid, 0, 'a');
           }
         }
       }
-      const auto base = CatalogLogical2Pg(domain->base_type).oid;
+      const auto base = CatalogLogical2Pg(domain.base_type).oid;
       if (Allows<"deptype">('n') && base >= kMaxSystem) {
         Depend(kPgTypeTable, type.oid, 0, kPgTypeTable, base, 0, 'n');
       }
