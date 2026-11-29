@@ -305,23 +305,22 @@ class PgDepend final : public SystemTableScan<kPgDependSql> {
 
   void Row(const duckdb::TypeCatalogEntry& type) {
     Namespace(type);
-    if (type.domain_info && Allows<"deptype">('a')) {
-      for (const auto& constraint : type.domain_info->constraints) {
-        if (IsPgConstraint(constraint)) {
-          Depend(kPgConstraintTable, constraint->oid, 0, kPgTypeTable, type.oid,
-                 0, 'a');
-        }
-      }
-    }
-    if (type.domain_info && Allows<"deptype">('n')) {
-      const auto base = CatalogLogical2Pg(type.domain_info->base_type).oid;
-      if (base >= kMaxSystem) {
-        Depend(kPgTypeTable, type.oid, 0, kPgTypeTable, base, 0, 'n');
-      }
-    }
     Depend(kPgTypeTable, TypeArrayOid(type.oid), 0, kPgTypeTable, type.oid, 0,
            'i');
-    if (!type.domain_info && duckdb::StructType::IsStruct(type.user_type)) {
+    if (const auto& domain = type.domain_info) {
+      if (Allows<"deptype">('a')) {
+        for (const auto& constraint : domain->constraints) {
+          if (IsPgConstraint(constraint)) {
+            Depend(kPgConstraintTable, constraint->oid, 0, kPgTypeTable,
+                   type.oid, 0, 'a');
+          }
+        }
+      }
+      const auto base = CatalogLogical2Pg(domain->base_type).oid;
+      if (Allows<"deptype">('n') && base >= kMaxSystem) {
+        Depend(kPgTypeTable, type.oid, 0, kPgTypeTable, base, 0, 'n');
+      }
+    } else if (duckdb::StructType::IsStruct(type.user_type)) {
       Depend(kPgClassTable, type.oid, 0, kPgTypeTable, type.oid, 0, 'i');
     }
   }

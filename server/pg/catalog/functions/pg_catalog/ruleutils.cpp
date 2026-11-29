@@ -249,45 +249,43 @@ Definition ConstraintDefinition(const Session& session, int64_t oid) {
   if (!found) {
     return std::nullopt;
   }
-  const auto* table = found->owner.type == duckdb::CatalogType::TABLE_ENTRY
-                        ? &found->owner.Cast<duckdb::TableCatalogEntry>()
-                        : nullptr;
   const auto& constraint = found->constraint;
-  std::string definition;
+  if (found->owner.type == duckdb::CatalogType::TYPE_ENTRY) {
+    auto definition =
+      constraint.type == duckdb::ConstraintType::CHECK
+        ? absl::StrCat(
+            "CHECK (",
+            DomainCheckText(
+              *constraint.Cast<duckdb::CheckConstraint>().expression),
+            ")")
+        : std::string{"NOT NULL"};
+    if (!constraint.validated) {
+      absl::StrAppend(&definition, " NOT VALID");
+    }
+    return definition;
+  }
+  const auto& table = found->owner.Cast<duckdb::TableCatalogEntry>();
   switch (constraint.type) {
-    case duckdb::ConstraintType::CHECK: {
-      const auto& expression =
-        *constraint.Cast<duckdb::CheckConstraint>().expression;
-      definition = absl::StrCat(
+    case duckdb::ConstraintType::CHECK:
+      return absl::StrCat(
         "CHECK (",
-        table ? ExpressionText(expression) : DomainCheckText(expression), ")");
-    } break;
+        ExpressionText(*constraint.Cast<duckdb::CheckConstraint>().expression),
+        ")");
     case duckdb::ConstraintType::NOT_NULL:
-      definition =
-        table ? absl::StrCat(
-                  "NOT NULL ",
-                  ColumnName(
-                    *table, constraint.Cast<duckdb::NotNullConstraint>().index))
-              : "NOT NULL";
-      break;
+      return absl::StrCat(
+        "NOT NULL ",
+        ColumnName(table, constraint.Cast<duckdb::NotNullConstraint>().index));
     case duckdb::ConstraintType::UNIQUE: {
       const auto& unique = constraint.Cast<duckdb::UniqueConstraint>();
-      definition =
-        absl::StrCat(unique.IsPrimaryKey() ? "PRIMARY KEY (" : "UNIQUE (",
-                     absl::StrJoin(KeyColumns(*table, unique), ", "), ")");
-      break;
+      return absl::StrCat(unique.IsPrimaryKey() ? "PRIMARY KEY (" : "UNIQUE (",
+                          absl::StrJoin(KeyColumns(table, unique), ", "), ")");
     }
     case duckdb::ConstraintType::FOREIGN_KEY:
-      definition = ForeignKeyDefinition(
-        session, *table, constraint.Cast<duckdb::ForeignKeyConstraint>());
-      break;
+      return ForeignKeyDefinition(
+        session, table, constraint.Cast<duckdb::ForeignKeyConstraint>());
     case duckdb::ConstraintType::INVALID:
       return std::nullopt;
   }
-  if (!constraint.validated) {
-    absl::StrAppend(&definition, " NOT VALID");
-  }
-  return definition;
 }
 
 struct IndexElement {

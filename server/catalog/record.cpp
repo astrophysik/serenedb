@@ -29,7 +29,6 @@
 #include <compare>
 #include <cstring>
 #include <duckdb/catalog/catalog_entry/sequence_catalog_entry.hpp>
-#include <duckdb/catalog/catalog_entry/type_catalog_entry.hpp>
 #include <duckdb/common/serializer/binary_deserializer.hpp>
 #include <duckdb/common/serializer/binary_serializer.hpp>
 #include <duckdb/common/serializer/memory_stream.hpp>
@@ -741,10 +740,13 @@ void WriteChangeBody(const Change& change, RecordBuffer& out) {
                     change.alter.size());
       serializer.OnPropertyEnd();
     }
-    if (subject.type == duckdb::CatalogType::TABLE_ENTRY) {
+    if (subject.type == duckdb::CatalogType::TABLE_ENTRY ||
+        subject.type == duckdb::CatalogType::TYPE_ENTRY) {
       serializer.WriteProperty(
         102, "dependencies",
-        subject.Cast<duckdb::TableCatalogEntry>().dependencies);
+        subject.Cast<duckdb::StandardEntry>().dependencies);
+    }
+    if (subject.type == duckdb::CatalogType::TABLE_ENTRY) {
       const auto created = CreatedConstraints(change);
       serializer.WriteOptionalList(
         103, "constraints", created.size(),
@@ -754,10 +756,6 @@ void WriteChangeBody(const Change& change, RecordBuffer& out) {
             object.WriteProperty(101, "oid", created[i].oid);
           });
         });
-    } else if (subject.type == duckdb::CatalogType::TYPE_ENTRY) {
-      serializer.WriteProperty(
-        102, "dependencies",
-        subject.Cast<duckdb::TypeCatalogEntry>().dependencies);
     }
   }
   serializer.End();

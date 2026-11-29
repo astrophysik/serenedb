@@ -114,6 +114,11 @@ Part PartOf(duckdb::AlterTableType alter) {
   }
 }
 
+bool DependsInParts(const duckdb::CatalogEntry& member) {
+  return member.type == duckdb::CatalogType::TABLE_ENTRY ||
+         member.type == duckdb::CatalogType::TYPE_ENTRY;
+}
+
 int32_t Attnum(const duckdb::CatalogEntry& table,
                const duckdb::Identifier& column) {
   const auto& columns = table.Cast<duckdb::TableCatalogEntry>();
@@ -234,8 +239,7 @@ std::vector<Edge> DirectDependents(duckdb::CatalogTransaction transaction,
             return;
           }
           std::vector<Edge> parts;
-          bool whole = member.type != duckdb::CatalogType::TABLE_ENTRY &&
-                       member.type != duckdb::CatalogType::TYPE_ENTRY;
+          bool whole = !DependsInParts(member);
           for (const auto& dependency :
                member.Cast<duckdb::StandardEntry>().dependencies.Set()) {
             if (whole || dependency.catalog.GetIdentifierName() !=
@@ -287,8 +291,7 @@ std::vector<Edge> DirectDependents(duckdb::CatalogTransaction transaction,
             {&member, &subject, Part::Owned, {}, dependency.flags});
           continue;
         }
-        if ((member.type != duckdb::CatalogType::TABLE_ENTRY &&
-             member.type != duckdb::CatalogType::TYPE_ENTRY) ||
+        if (!DependsInParts(member) ||
             (dependency.subdependencies.empty() && !dependency.owned_by)) {
           direct.push_back(
             {&member, &subject, Part::Whole, {}, dependency.flags});

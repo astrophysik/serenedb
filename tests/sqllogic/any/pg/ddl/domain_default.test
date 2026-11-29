@@ -180,3 +180,39 @@ SELECT id, v FROM t_ddt;
 ----
 id	v
 1	NULL
+
+# A domain DEFAULT keeps the function it named, even where the schema of the function is off the search_path.
+
+statement ok
+CREATE SCHEMA s_ddq;
+
+statement ok
+CREATE FUNCTION s_ddq.f_ddq() RETURNS int4 LANGUAGE sql AS $$SELECT 7$$;
+
+statement ok
+SET search_path = s_ddq, public;
+
+statement ok
+CREATE DOMAIN s_ddq.d_ddq AS int4 DEFAULT f_ddq();
+
+statement ok
+RESET search_path;
+
+statement ok
+CREATE TABLE t_ddq (id int4, v s_ddq.d_ddq);
+
+statement ok
+INSERT INTO t_ddq (id) VALUES (1);
+
+statement ok
+INSERT INTO t_ddq VALUES (2, DEFAULT);
+
+statement ok
+UPDATE t_ddq SET v = DEFAULT WHERE id = 1;
+
+query
+SELECT id, v FROM t_ddq ORDER BY id;
+----
+id	v
+1	7
+2	7

@@ -278,28 +278,23 @@ ObjectIdentity IdentifyConstraint(const Session& session, uint64_t oid) {
   }
   auto& owner = found->owner;
   const auto [schema, owner_name] = NameOf(*session.transaction, owner);
-  if (owner.type == duckdb::CatalogType::TYPE_ENTRY) {
-    const auto& name = found->constraint.constraint_name;
-    return ObjectIdentity{
-      .type = "domain constraint",
-      .description = absl::StrCat("constraint ", name),
-      .schema = std::string{schema},
-      .identity = absl::StrCat(QuoteIdentifier(name), " on ",
-                               QualifiedOutName(schema, owner_name))};
-  } else if (owner.type == duckdb::CatalogType::TABLE_ENTRY) {
-    const auto& table = owner.Cast<duckdb::TableCatalogEntry>();
-    const auto name =
-      absl::StrJoin(ConstraintName(table, found->constraint).parts, "");
-    return ObjectIdentity{
-      .type = "table constraint",
-      .description = absl::StrCat("constraint ", name, " on table ",
-                                  RegOut(session, RegKind::Class, table.oid)),
-      .schema = std::string{schema},
-      .identity = absl::StrCat(QuoteIdentifier(name), " on ",
-                               QualifiedOutName(schema, owner_name))};
-  } else {
-    return Missing("constraint");
-  }
+  const bool domain = owner.type == duckdb::CatalogType::TYPE_ENTRY;
+  const auto name =
+    domain
+      ? found->constraint.constraint_name
+      : absl::StrJoin(ConstraintName(owner.Cast<duckdb::TableCatalogEntry>(),
+                                     found->constraint)
+                        .parts,
+                      "");
+  return ObjectIdentity{
+    .type = domain ? "domain constraint" : "table constraint",
+    .description = domain
+                     ? absl::StrCat("constraint ", name)
+                     : absl::StrCat("constraint ", name, " on table ",
+                                    RegOut(session, RegKind::Class, owner.oid)),
+    .schema = std::string{schema},
+    .identity = absl::StrCat(QuoteIdentifier(name), " on ",
+                             QualifiedOutName(schema, owner_name))};
 }
 
 ObjectIdentity IdentifyDefault(const Session& session, uint64_t oid) {

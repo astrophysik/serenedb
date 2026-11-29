@@ -131,9 +131,9 @@ class UserType {
   const BuiltinType& Builtin() const {
     if (!_builtin) {
       const auto id = _entry.user_type.id();
-      if (_entry.domain_info && id == duckdb::LogicalTypeId::ENUM) {
+      if (id == duckdb::LogicalTypeId::ENUM) {
         _builtin = &kEnum;
-      } else if (_entry.domain_info && duckdb::StructType::IsStruct(id)) {
+      } else if (duckdb::StructType::IsStruct(id)) {
         _builtin = &kComposite;
       } else {
         const auto* builtin =
@@ -305,19 +305,17 @@ class PgType final : public SystemTableScan<kPgTypeSql> {
     const UserType type{entry};
     const auto id = entry.user_type.id();
     const auto array = Visible(TypeArrayOid(entry.oid));
-    if (entry.domain_info) {
+    if (entry.domain_info || (id != duckdb::LogicalTypeId::ENUM &&
+                              !duckdb::StructType::IsStruct(id))) {
       Emit<kDomainType>(type, Visible(entry.oid));
       Emit<kArrayType>({entry, entry.oid, char{}, &type, _arrays}, array);
     } else if (id == duckdb::LogicalTypeId::ENUM) {
       Emit<kEnumType>(type, Visible(entry.oid));
       Emit<kArrayType>({entry, entry.oid, 'i', nullptr, _arrays}, array);
-    } else if (duckdb::StructType::IsStruct(id)) {
+    } else {
       Emit<kStructType>(type, Visible(entry.oid));
       Emit<kArrayType>({entry, entry.oid, kComposite.align, nullptr, _arrays},
                        array);
-    } else {
-      Emit<kDomainType>(type, Visible(entry.oid));
-      Emit<kArrayType>({entry, entry.oid, char{}, &type, _arrays}, array);
     }
   }
 
