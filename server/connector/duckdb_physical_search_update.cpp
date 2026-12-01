@@ -30,6 +30,7 @@
 #include <duckdb/common/types/data_chunk.hpp>
 #include <duckdb/execution/operator/persistent/physical_update.hpp>
 #include <duckdb/main/config.hpp>
+#include <duckdb/planner/constraints/bound_domain_constraint.hpp>
 #include <duckdb/planner/constraints/bound_not_null_constraint.hpp>
 #include <duckdb/planner/expression/bound_reference_expression.hpp>
 #include <duckdb/storage/data_table.hpp>
@@ -237,11 +238,14 @@ duckdb::SinkResultType SereneDBSearchUpdate::Sink(
 
   if (_patch) {
     for (const auto& constraint : _constraints) {
-      if (constraint->type != duckdb::ConstraintType::NOT_NULL) {
+      if (constraint->type != duckdb::ConstraintType::NOT_NULL &&
+          constraint->type != duckdb::ConstraintType::DOMAIN_CHECK) {
         continue;
       }
-      const auto& index =
-        constraint->Cast<duckdb::BoundNotNullConstraint>().index;
+      const auto index =
+        constraint->type == duckdb::ConstraintType::NOT_NULL
+          ? constraint->Cast<duckdb::BoundNotNullConstraint>().index
+          : constraint->Cast<duckdb::BoundDomainConstraint>().index;
       const auto it = absl::c_find_if(gstate.patched, [&](const auto& column) {
         return column.index == index;
       });
