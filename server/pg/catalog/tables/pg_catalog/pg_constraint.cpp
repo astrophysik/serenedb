@@ -209,10 +209,10 @@ class PgConstraint final : public SystemTableScan<kPgConstraintSql> {
   }
 
   void Row(const duckdb::TypeCatalogEntry& type) {
-    if (!Allows<"contypid">(type.oid)) {
+    if (!type.domain_info || !Allows<"contypid">(type.oid)) {
       return;
     }
-    for (const auto& constraint : type.domain_info.constraints) {
+    for (const auto& constraint : type.domain_info->constraints) {
       if (!IsPgConstraint(constraint)) {
         continue;
       }

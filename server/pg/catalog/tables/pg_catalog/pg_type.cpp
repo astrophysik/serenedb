@@ -123,7 +123,9 @@ class UserType {
 
   uint32_t BaseTypeOid() const {
     if (_entry.IsDomain()) {
-      return CatalogLogical2Pg(_entry.domain_info.base_type).oid;
+      const auto base = _entry.domain_info->base_oid;
+      return base ? static_cast<uint32_t>(base)
+                  : CatalogTypeOid(_entry.BaseType());
     }
     return Base().oid;
   }
@@ -248,14 +250,16 @@ class PgType final : public SystemTableScan<kPgTypeSql> {
     Col<"typtypmod">([](const auto& row) { return row.Base().typmod; }),
     Col<"typndims">([](const auto& row) { return row.Base().ndims; }),
     Col<"typcollation">([](const auto& row) { return row.Base().collation; }),
-    Col<"typnotnull">(
-      [](const auto& row) { return row.Entry().domain_info.IsNotNull(); }),
+    Col<"typnotnull">([](const auto& row) {
+      const auto& domain = row.Entry().domain_info;
+      return domain && domain->IsNotNull();
+    }),
     Col<"typdefault">([](const auto& row) -> std::optional<std::string> {
-      const auto& value = row.Entry().domain_info.default_value;
-      if (!value) {
+      const auto& domain = row.Entry().domain_info;
+      if (!domain || !domain->default_value) {
         return std::nullopt;
       }
-      return value->ToString();
+      return domain->default_value->ToString();
     }));
 
   static constexpr auto kRowType = Shape<kSql, const duckdb::CatalogEntry>(

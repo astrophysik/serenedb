@@ -138,7 +138,8 @@ const duckdb::vector<duckdb::unique_ptr<duckdb::Constraint>>* ConstraintsOf(
     return &owner.Cast<duckdb::TableCatalogEntry>().GetConstraints();
   }
   if (owner.type == duckdb::CatalogType::TYPE_ENTRY) {
-    return &owner.Cast<duckdb::TypeCatalogEntry>().domain_info.constraints;
+    const auto& type = owner.Cast<duckdb::TypeCatalogEntry>();
+    return type.domain_info ? &type.domain_info->constraints : nullptr;
   }
   return nullptr;
 }
