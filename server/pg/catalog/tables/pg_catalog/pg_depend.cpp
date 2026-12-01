@@ -317,9 +317,9 @@ class PgDepend final : public SystemTableScan<kPgDependSql> {
           }
         }
       }
-      const auto base = domain.base_oid
-                          ? static_cast<uint32_t>(domain.base_oid)
-                          : CatalogTypeOid(type.BaseType());
+      // TODO: once domains and alias types are handled as one kind of type
+      // over a base type, an alias type depends on its base here too
+      const auto base = CatalogTypeOid(type.BaseType());
       if (Allows<"deptype">('n') && base >= kMaxSystem) {
         Depend(kPgTypeTable, type.oid, 0, kPgTypeTable, base, 0, 'n');
       }

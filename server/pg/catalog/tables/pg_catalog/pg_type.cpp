@@ -122,12 +122,10 @@ class UserType {
   }
 
   uint32_t BaseTypeOid() const {
-    if (_entry.IsDomain()) {
-      const auto base = _entry.domain_info->base_oid;
-      return base ? static_cast<uint32_t>(base)
-                  : CatalogTypeOid(_entry.BaseType());
-    }
-    return Base().oid;
+    // TODO: once domains and alias types are handled as one kind of type
+    // over a base type, BaseType() covers both and this branch goes away
+    return _entry.IsDomain() ? CatalogTypeOid(_entry.BaseType())
+                             : StorageTypeOid(_entry.user_type);
   }
 
   const BuiltinType& Builtin() const {
@@ -306,6 +304,8 @@ class PgType final : public SystemTableScan<kPgTypeSql> {
     const UserType type{entry};
     const auto id = entry.user_type.id();
     const auto array = Visible(TypeArrayOid(entry.oid));
+    // TODO: once domains and alias types are handled as one kind of type
+    // over a base type, this condition becomes a check for that kind
     if (entry.IsDomain() || (id != duckdb::LogicalTypeId::ENUM &&
                              !duckdb::StructType::IsStruct(id))) {
       Emit<kDomainType>(type, Visible(entry.oid));
