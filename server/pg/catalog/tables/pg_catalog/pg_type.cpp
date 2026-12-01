@@ -138,8 +138,7 @@ class UserType {
       } else if (duckdb::StructType::IsStruct(id)) {
         _builtin = &kComposite;
       } else {
-        const auto* builtin =
-          FindBuiltinType(CatalogTypeOid(_entry.user_type));
+        const auto* builtin = FindBuiltinType(StorageTypeOid(_entry.user_type));
         _builtin = builtin ? builtin : &kNoBuiltin;
       }
     }
