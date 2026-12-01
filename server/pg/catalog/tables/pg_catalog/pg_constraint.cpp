@@ -203,6 +203,7 @@ class PgConstraint final : public SystemTableScan<kPgConstraintSql> {
           Emit<kForeignKey>({{table, *constraint}});
           break;
         case INVALID:
+        case DOMAIN_CHECK:
           break;
       }
     }

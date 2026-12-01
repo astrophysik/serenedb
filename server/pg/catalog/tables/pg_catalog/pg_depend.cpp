@@ -545,6 +545,7 @@ class PgDepend final : public SystemTableScan<kPgDependSql> {
                'a');
         return;
       case INVALID:
+      case DOMAIN_CHECK:
         return;
     }
   }

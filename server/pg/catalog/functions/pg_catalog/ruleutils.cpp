@@ -284,6 +284,7 @@ Definition ConstraintDefinition(const Session& session, int64_t oid) {
       return ForeignKeyDefinition(
         session, table, constraint.Cast<duckdb::ForeignKeyConstraint>());
     case duckdb::ConstraintType::INVALID:
+    case duckdb::ConstraintType::DOMAIN_CHECK:
       return std::nullopt;
   }
 }
