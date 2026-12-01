@@ -214,14 +214,6 @@ IRS_FORCE_INLINE PgTypeInfo MapType(const duckdb::LogicalType& type,
     }
     return {builtin.array, -1, typmod};
   };
-  if (type.IsDomain()) {
-    const auto oid = static_cast<uint32_t>(*UserTypeOid(type));
-    if (in_array) {
-      return {static_cast<uint32_t>(TypeArrayOid(oid)), -1, -1};
-    }
-    const auto base_info = MapType(type.WithoutDomain(), false, wire);
-    return {oid, base_info.typlen, base_info.typmod};
-  }
   switch (type.id()) {
     using enum TypeId;
     case BOOLEAN:
@@ -530,10 +522,8 @@ duckdb::LogicalType BuiltinLogicalType(const BuiltinType& type) {
 
 ColumnType DescribeColumnType(const duckdb::LogicalType& type) {
   const auto info = CatalogLogical2Pg(type);
-  const auto physical = type.StripDomains();
-  const auto physical_oid = CatalogLogical2Pg(physical).oid;
   int16_t ndims = 0;
-  const auto* element = &physical;
+  const auto* element = &type;
   while (element->id() != TypeId::MAP && IsArrayDimension(*element)) {
     ++ndims;
     element = element->id() == TypeId::LIST
@@ -548,7 +538,7 @@ ColumnType DescribeColumnType(const duckdb::LogicalType& type) {
                     .storage = 'x',
                     .collation = 0,
                     .ndims = ndims};
-  if (const auto* builtin = FindBuiltinType(physical_oid)) {
+  if (const auto* builtin = FindBuiltinType(info.oid)) {
     result.len = builtin->len;
     result.byval = builtin->byval;
     result.align = builtin->align;

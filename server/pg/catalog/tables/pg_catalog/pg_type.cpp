@@ -137,7 +137,7 @@ class UserType {
         _builtin = &kComposite;
       } else {
         const auto* builtin =
-          FindBuiltinType(CatalogTypeOid(_entry.user_type.WithoutDomain()));
+          FindBuiltinType(CatalogTypeOid(_entry.user_type));
         _builtin = builtin ? builtin : &kNoBuiltin;
       }
     }
