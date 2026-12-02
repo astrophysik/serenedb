@@ -166,22 +166,37 @@ struct BuiltinRef {
   int16_t wire_len;
 };
 
-std::optional<uint64_t> UserTypeOid(const duckdb::LogicalType& type) {
+std::optional<uint64_t> OidProperty(const duckdb::LogicalType& type,
+                                    const char* name) {
   const auto ext = type.GetExtensionInfo();
   if (!ext) {
     return std::nullopt;
   }
-  const auto it =
-    ext->properties.find(duckdb::ExtensionTypeInfo::CATALOG_OID_PROPERTY);
+  const auto it = ext->properties.find(name);
   if (it == ext->properties.end()) {
     return std::nullopt;
   }
   return it->second.GetValue<uint64_t>();
 }
 
-PgTypeInfo WithUserTypeOid(PgTypeInfo info, const duckdb::LogicalType& type,
-                           bool in_array) {
-  if (const auto oid = UserTypeOid(type)) {
+std::optional<uint64_t> UserTypeOid(const duckdb::LogicalType& type) {
+  return OidProperty(type, duckdb::ExtensionTypeInfo::CATALOG_OID_PROPERTY);
+}
+
+std::optional<uint64_t> DomainTypeOid(const duckdb::LogicalType& type) {
+  return OidProperty(type, duckdb::ExtensionTypeInfo::DOMAIN_OID_PROPERTY);
+}
+
+std::optional<uint64_t> DeclaredTypeOid(const duckdb::LogicalType& type) {
+  if (const auto domain = DomainTypeOid(type)) {
+    return domain;
+  }
+  return UserTypeOid(type);
+}
+
+PgTypeInfo WithOid(PgTypeInfo info, std::optional<uint64_t> oid,
+                   bool in_array) {
+  if (oid) {
     info.oid = static_cast<uint32_t>(in_array ? TypeArrayOid(*oid) : *oid);
   }
   return info;
@@ -481,12 +496,13 @@ duckdb::LogicalType UserType(const Session& session, uint64_t oid) {
 }  // namespace
 
 PgTypeInfo Logical2Pg(const duckdb::LogicalType& type, bool in_array) {
-  return MapType(type, in_array, TypeView::kWire);
+  const auto info = MapType(type, in_array, TypeView::kWire);
+  return in_array ? WithOid(info, DomainTypeOid(type), in_array) : info;
 }
 
 PgTypeInfo CatalogLogical2Pg(const duckdb::LogicalType& type, bool in_array) {
-  return WithUserTypeOid(MapType(type, in_array, TypeView::kCatalog), type,
-                         in_array);
+  return WithOid(MapType(type, in_array, TypeView::kCatalog),
+                 DeclaredTypeOid(type), in_array);
 }
 
 PgTypeInfo StorageLogical2Pg(const duckdb::LogicalType& type, bool in_array) {
