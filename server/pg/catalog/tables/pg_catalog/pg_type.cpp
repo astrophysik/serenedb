@@ -123,9 +123,16 @@ class UserType {
 
   uint32_t BaseTypeOid() const {
     // TODO: once domains and alias types are handled as one kind of type
-    // over a base type, BaseType() covers both and this branch goes away
-    return _entry.IsDomain() ? CatalogTypeOid(_entry.BaseType())
-                             : StorageTypeOid(_entry.user_type);
+    // over a base type, this branch goes away
+    if (!_entry.IsDomain()) {
+      return StorageTypeOid(_entry.user_type);
+    }
+    // a domain over a domain names it; otherwise its base is the type under it
+    if (const auto base = _entry.domain_info->base_oid) {
+      return static_cast<uint32_t>(base);
+    }
+    return CatalogTypeOid(
+      duckdb::TypeCatalogEntry::WithoutDomain(_entry.user_type));
   }
 
   const BuiltinType& Builtin() const {
