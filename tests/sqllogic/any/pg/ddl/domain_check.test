@@ -303,3 +303,71 @@ v
 2
 NULL
 NULL
+
+# MERGE, INSERT ... ON CONFLICT and UPDATE check the values they write, on both the insert and the update side.
+
+statement ok
+CREATE DOMAIN d_mrg AS int4 CHECK (VALUE > 0);
+
+statement ok
+CREATE DOMAIN d_mrg_nn AS int4 NOT NULL;
+
+statement ok
+CREATE TABLE t_mrg (id int4 PRIMARY KEY, v d_mrg, n d_mrg_nn);
+
+statement ok
+INSERT INTO t_mrg VALUES (1, 1, 1);
+
+statement error
+MERGE INTO t_mrg t USING (VALUES (2, -2)) s(id, v) ON t.id = s.id WHEN NOT MATCHED THEN INSERT VALUES (s.id, s.v, 2);
+----
+db error: ERROR: value for domain d_mrg violates check constraint "d_mrg_check"
+
+
+statement error
+MERGE INTO t_mrg t USING (VALUES (1, -1)) s(id, v) ON t.id = s.id WHEN MATCHED THEN UPDATE SET v = s.v;
+----
+db error: ERROR: value for domain d_mrg violates check constraint "d_mrg_check"
+
+
+statement error
+MERGE INTO t_mrg t USING (VALUES (1)) s(id) ON t.id = s.id WHEN MATCHED THEN UPDATE SET n = NULL;
+----
+db error: ERROR: domain d_mrg_nn does not allow null values
+
+
+statement error
+INSERT INTO t_mrg VALUES (1, 5, 5) ON CONFLICT (id) DO UPDATE SET v = -excluded.v;
+----
+db error: ERROR: value for domain d_mrg violates check constraint "d_mrg_check"
+
+
+statement error
+INSERT INTO t_mrg VALUES (3, -3, 3) ON CONFLICT (id) DO UPDATE SET v = excluded.v;
+----
+db error: ERROR: value for domain d_mrg violates check constraint "d_mrg_check"
+
+
+statement error
+INSERT INTO t_mrg VALUES (4, -4, 4) ON CONFLICT (id) DO NOTHING;
+----
+db error: ERROR: value for domain d_mrg violates check constraint "d_mrg_check"
+
+
+statement error
+INSERT INTO t_mrg VALUES (1, -1, 1) ON CONFLICT (id) DO NOTHING;
+----
+db error: ERROR: value for domain d_mrg violates check constraint "d_mrg_check"
+
+
+statement error
+UPDATE t_mrg SET n = NULL WHERE id = 1;
+----
+db error: ERROR: domain d_mrg_nn does not allow null values
+
+
+query
+SELECT id, v, n FROM t_mrg ORDER BY id;
+----
+id	v	n
+1	1	1
