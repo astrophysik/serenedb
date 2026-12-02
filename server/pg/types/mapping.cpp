@@ -184,12 +184,16 @@ std::optional<uint64_t> UserTypeOid(const duckdb::LogicalType& type) {
 }
 
 std::optional<uint64_t> DomainTypeOid(const duckdb::LogicalType& type) {
-  return OidProperty(type, duckdb::ExtensionTypeInfo::DOMAIN_OID_PROPERTY);
+  if (!OidProperty(type, duckdb::ExtensionTypeInfo::BASE_OID_PROPERTY)) {
+    return std::nullopt;
+  }
+  return UserTypeOid(type);
 }
 
-std::optional<uint64_t> DeclaredTypeOid(const duckdb::LogicalType& type) {
-  if (const auto domain = DomainTypeOid(type)) {
-    return domain;
+std::optional<uint64_t> ValueTypeOid(const duckdb::LogicalType& type) {
+  if (const auto base =
+        OidProperty(type, duckdb::ExtensionTypeInfo::BASE_OID_PROPERTY)) {
+    return *base ? base : std::nullopt;
   }
   return UserTypeOid(type);
 }
@@ -422,7 +426,7 @@ IRS_FORCE_INLINE PgTypeInfo MapType(const duckdb::LogicalType& type,
       }
       return make(kText);
     case ENUM:
-      if (const auto oid = UserTypeOid(type)) {
+      if (const auto oid = ValueTypeOid(type)) {
         return {static_cast<uint32_t>(in_array ? TypeArrayOid(*oid) : *oid),
                 static_cast<int16_t>(in_array ? -1 : 4), -1};
       }
@@ -438,7 +442,7 @@ IRS_FORCE_INLINE PgTypeInfo MapType(const duckdb::LogicalType& type,
       if (connector::IsTSQueryStructType(type)) {
         return make(kText);
       }
-      if (const auto oid = UserTypeOid(type)) {
+      if (const auto oid = ValueTypeOid(type)) {
         return {static_cast<uint32_t>(in_array ? TypeArrayOid(*oid) : *oid), -1,
                 -1};
       }
@@ -502,7 +506,7 @@ PgTypeInfo Logical2Pg(const duckdb::LogicalType& type, bool in_array) {
 
 PgTypeInfo CatalogLogical2Pg(const duckdb::LogicalType& type, bool in_array) {
   return WithOid(MapType(type, in_array, TypeView::kCatalog),
-                 DeclaredTypeOid(type), in_array);
+                 UserTypeOid(type), in_array);
 }
 
 PgTypeInfo StorageLogical2Pg(const duckdb::LogicalType& type, bool in_array) {
