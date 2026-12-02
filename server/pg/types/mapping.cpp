@@ -166,42 +166,25 @@ struct BuiltinRef {
   int16_t wire_len;
 };
 
-std::optional<uint64_t> OidProperty(const duckdb::LogicalType& type,
-                                    const char* name) {
-  const auto ext = type.GetExtensionInfo();
-  if (!ext) {
-    return std::nullopt;
+duckdb::optional_idx DomainTypeOid(const duckdb::LogicalType& type) {
+  if (!duckdb::ExtensionTypeInfo::GetBaseOid(type).IsValid()) {
+    return {};
   }
-  const auto it = ext->properties.find(name);
-  if (it == ext->properties.end()) {
-    return std::nullopt;
-  }
-  return it->second.GetValue<uint64_t>();
+  return duckdb::ExtensionTypeInfo::GetCatalogOid(type);
 }
 
-std::optional<uint64_t> UserTypeOid(const duckdb::LogicalType& type) {
-  return OidProperty(type, duckdb::ExtensionTypeInfo::CATALOG_OID_PROPERTY);
-}
-
-std::optional<uint64_t> DomainTypeOid(const duckdb::LogicalType& type) {
-  if (!OidProperty(type, duckdb::ExtensionTypeInfo::BASE_OID_PROPERTY)) {
-    return std::nullopt;
+duckdb::optional_idx ValueTypeOid(const duckdb::LogicalType& type) {
+  const auto base = duckdb::ExtensionTypeInfo::GetBaseOid(type);
+  if (!base.IsValid()) {
+    return duckdb::ExtensionTypeInfo::GetCatalogOid(type);
   }
-  return UserTypeOid(type);
+  return base.GetIndex() ? base : duckdb::optional_idx{};
 }
 
-std::optional<uint64_t> ValueTypeOid(const duckdb::LogicalType& type) {
-  if (const auto base =
-        OidProperty(type, duckdb::ExtensionTypeInfo::BASE_OID_PROPERTY)) {
-    return *base ? base : std::nullopt;
-  }
-  return UserTypeOid(type);
-}
-
-PgTypeInfo WithOid(PgTypeInfo info, std::optional<uint64_t> oid,
-                   bool in_array) {
-  if (oid) {
-    info.oid = static_cast<uint32_t>(in_array ? TypeArrayOid(*oid) : *oid);
+PgTypeInfo WithOid(PgTypeInfo info, duckdb::optional_idx oid, bool in_array) {
+  if (oid.IsValid()) {
+    info.oid = static_cast<uint32_t>(in_array ? TypeArrayOid(oid.GetIndex())
+                                              : oid.GetIndex());
   }
   return info;
 }
@@ -426,8 +409,9 @@ IRS_FORCE_INLINE PgTypeInfo MapType(const duckdb::LogicalType& type,
       }
       return make(kText);
     case ENUM:
-      if (const auto oid = ValueTypeOid(type)) {
-        return {static_cast<uint32_t>(in_array ? TypeArrayOid(*oid) : *oid),
+      if (const auto oid = ValueTypeOid(type); oid.IsValid()) {
+        const auto index = oid.GetIndex();
+        return {static_cast<uint32_t>(in_array ? TypeArrayOid(index) : index),
                 static_cast<int16_t>(in_array ? -1 : 4), -1};
       }
       return make(kText);
@@ -442,9 +426,10 @@ IRS_FORCE_INLINE PgTypeInfo MapType(const duckdb::LogicalType& type,
       if (connector::IsTSQueryStructType(type)) {
         return make(kText);
       }
-      if (const auto oid = ValueTypeOid(type)) {
-        return {static_cast<uint32_t>(in_array ? TypeArrayOid(*oid) : *oid), -1,
-                -1};
+      if (const auto oid = ValueTypeOid(type); oid.IsValid()) {
+        const auto index = oid.GetIndex();
+        return {static_cast<uint32_t>(in_array ? TypeArrayOid(index) : index),
+                -1, -1};
       }
       if (const auto* row = FindAliasedType(
             type, [](const BuiltinType& row) { return row.type != 'p'; })) {
@@ -506,7 +491,7 @@ PgTypeInfo Logical2Pg(const duckdb::LogicalType& type, bool in_array) {
 
 PgTypeInfo CatalogLogical2Pg(const duckdb::LogicalType& type, bool in_array) {
   return WithOid(MapType(type, in_array, TypeView::kCatalog),
-                 UserTypeOid(type), in_array);
+                 duckdb::ExtensionTypeInfo::GetCatalogOid(type), in_array);
 }
 
 PgTypeInfo StorageLogical2Pg(const duckdb::LogicalType& type, bool in_array) {
