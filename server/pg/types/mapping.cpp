@@ -521,6 +521,10 @@ uint32_t StorageTypeOid(const duckdb::LogicalType& type) {
   return StorageLogical2Pg(type).oid;
 }
 
+uint32_t ParameterTypeOid(const duckdb::LogicalType& type) {
+  return WithOid(Logical2Pg(type), DomainTypeOid(type), false).oid;
+}
+
 duckdb::LogicalType Oid2Type(uint64_t oid, duckdb::ClientContext& context) {
   if (oid < kMaxSystem) {
     const auto* builtin = FindBuiltinType(oid);
