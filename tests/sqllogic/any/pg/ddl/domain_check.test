@@ -175,6 +175,24 @@ SELECT id, n FROM dom_s_t ORDER BY id;
 id	n
 1	1
 
+# A CHECK keeps calling the built-in function after a function of the same name appears in the schema of the domain,
+# as a table CHECK does.
+
+statement ok
+CREATE DOMAIN dom_abs AS int4 CHECK (abs(VALUE) < 10);
+
+statement ok
+CREATE FUNCTION public.abs(x int4) RETURNS int4 LANGUAGE sql AS $$ SELECT 100 $$;
+
+query
+SELECT (-5)::dom_abs AS v;
+----
+v
+-5
+
+statement ok
+DROP FUNCTION public.abs(int4);
+
 # CHECK runs on casts, array elements and TRY_CAST.
 
 statement ok
