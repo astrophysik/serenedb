@@ -174,6 +174,14 @@ unique_ptr<DropStatement> PEGTransformerFactory::TransformDropType(PEGTransforme
 	return MakeDropStatement(std::move(info), qualified_type_name);
 }
 
+unique_ptr<DropStatement> PEGTransformerFactory::TransformDropDomain(PEGTransformer &transformer,
+                                                                     const optional<bool> &if_exists,
+                                                                     const vector<QualifiedName> &qualified_type_name) {
+	auto result = TransformDropType(transformer, if_exists, qualified_type_name);
+	result->info->is_domain = true;
+	return result;
+}
+
 bool PEGTransformerFactory::TransformCascadeDropBehavior(PEGTransformer &transformer) {
 	return true;
 }

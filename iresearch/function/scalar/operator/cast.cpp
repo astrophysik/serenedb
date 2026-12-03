@@ -25,12 +25,13 @@ static BoundCastInfo BindDefaultCastScalarFunction(const LogicalType &source, co
 	return cast_functions.GetCastFunction(source, target, input);
 }
 
-//! Casts to UNION types must run even for constant NULL inputs (the union member tag is set even for NULL values),
-//! so we disable the executor's constant-NULL short-circuit for those. For all other targets casts propagate NULLs
-//! normally, and using default NULL handling keeps Expression::PropagatesNullValues() accurate for the optimizer.
+//! Casts to UNION types must run even for constant NULL inputs (the union member tag is set even for NULL values), and
+//! so must casts that check the values they convert, which may reject NULL, so we disable the executor's constant-NULL
+//! short-circuit for those. For all other targets casts propagate NULLs normally, and using default NULL handling keeps
+//! Expression::PropagatesNullValues() accurate for the optimizer.
 template <class FUNC>
-static void SetCastNullHandling(FUNC &function, const LogicalType &target_type) {
-	if (target_type.id() == LogicalTypeId::UNION) {
+static void SetCastNullHandling(FUNC &function, const LogicalType &target_type, const BoundCastInfo &bound_cast) {
+	if (target_type.id() == LogicalTypeId::UNION || bound_cast.has_value_checks) {
 		function.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
 	}
 }
@@ -39,6 +40,9 @@ static void SetCastNullHandling(FUNC &function, const LogicalType &target_type) 
 //! between the types at all, in which case the cast throws for every non-NULL value
 static bool BoundCastCanThrow(const BoundCastInfo &bound_cast, const LogicalType &source_type,
                               const LogicalType &target_type, bool try_cast) {
+	if (bound_cast.has_value_checks) {
+		return true;
+	}
 	if (bound_cast.IsNopCast()) {
 		return false; // The cast does not do anything
 	}
@@ -147,7 +151,7 @@ static unique_ptr<FunctionData> CastFunctionDeserialize(Deserializer &deserializ
 	if (BoundCastCanThrow(bound_cast, source_type, target_type, try_cast)) {
 		function.SetErrorMode(FunctionErrors::CAN_THROW_RUNTIME_ERROR);
 	}
-	SetCastNullHandling(function, target_type);
+	SetCastNullHandling(function, target_type, bound_cast);
 	return make_uniq<CastFunctionData>(source_type, target_type, std::move(bound_cast), try_cast, is_default_cast);
 }
 
@@ -183,7 +187,7 @@ static unique_ptr<Expression> CreateCastExpression(unique_ptr<Expression> child,
 	if (can_throw) {
 		scalar_function.SetErrorMode(FunctionErrors::CAN_THROW_RUNTIME_ERROR);
 	}
-	SetCastNullHandling(scalar_function, target_type);
+	SetCastNullHandling(scalar_function, target_type, function_data->bound_cast);
 
 	BoundScalarFunction bound_function(scalar_function);
 	bound_function.GetArguments() = {source_type};
@@ -205,8 +209,12 @@ unique_ptr<Expression> BoundCastExpression::CreateDefault(unique_ptr<Expression>
 }
 
 bool BoundCastExpression::IsCast(const Expression &expr) {
-	return expr.GetExpressionClass() == ExpressionClass::BOUND_FUNCTION &&
-	       expr.GetExpressionType() == ExpressionType::OPERATOR_CAST;
+	if (expr.GetExpressionClass() != ExpressionClass::BOUND_FUNCTION ||
+	    expr.GetExpressionType() != ExpressionType::OPERATOR_CAST) {
+		return false;
+	}
+	auto &cast = expr.Cast<BoundFunctionExpression>();
+	return !cast.BindInfo() || !GetBoundCast(cast).has_value_checks;
 }
 
 const Expression &BoundCastExpression::Child(const BoundFunctionExpression &cast_expr) {

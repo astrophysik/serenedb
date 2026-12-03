@@ -1,6 +1,8 @@
 #include "iresearch/main/prepared_statement_data.hpp"
 #include "iresearch/parser/sql_statement.hpp"
 #include "iresearch/catalog/catalog.hpp"
+#include "iresearch/catalog/catalog_entry/type_catalog_entry.hpp"
+#include "iresearch/common/vector_operations/vector_operations.hpp"
 #include "iresearch/common/exception/binder_exception.hpp"
 #include "iresearch/main/attached_database.hpp"
 #include "iresearch/main/client_config.hpp"
@@ -206,7 +208,15 @@ void PreparedStatementData::Bind(ClientContext &context, const identifier_map_t<
 		auto parameter_value = GetParameterValue(context, values, it.first, can_read_user_variable);
 		D_ASSERT(it.second);
 		const auto &value = parameter_value.GetValue();
-		auto cast_value = value.DefaultTryCastAs(it.second->return_type);
+		const auto &target_type = it.second->return_type;
+		if (TypeCatalogEntry::ContainsDomain(target_type)) {
+			Vector input(value.WithType(TypeCatalogEntry::StripDomains(value.type())), count_t(1));
+			Vector result(target_type);
+			VectorOperations::Cast(context, input, result, 1);
+			it.second->SetValue(result.GetValue(0));
+			continue;
+		}
+		auto cast_value = value.TryCastAs(context, target_type);
 		if (!cast_value) {
 			throw BinderException(
 			    "Type mismatch for binding parameter with identifier %s, expected type %s but got type %s", identifier,

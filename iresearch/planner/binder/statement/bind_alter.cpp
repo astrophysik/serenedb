@@ -1,5 +1,6 @@
 #include "iresearch/catalog/catalog.hpp"
 #include "iresearch/catalog/catalog_entry/macro_catalog_entry.hpp"
+#include "iresearch/catalog/catalog_entry/type_catalog_entry.hpp"
 #include "iresearch/catalog/catalog_entry/view_catalog_entry.hpp"
 #include "iresearch/catalog/permissions.hpp"
 #include "iresearch/common/string_util.hpp"
@@ -25,6 +26,7 @@
 #include "iresearch/planner/operator/logical_create_index.hpp"
 #include "iresearch/planner/operator/logical_get.hpp"
 #include "iresearch/planner/operator/logical_alter.hpp"
+#include "iresearch/parser/parsed_data/alter_domain_info.hpp"
 
 #include <absl/algorithm/container.h>
 
@@ -126,6 +128,15 @@ static void BindAlterTypes(Binder &binder, AlterInfo &info, optional_ptr<Catalog
 }
 
 static void QualifyAlterUserFunctions(Binder &binder, const SchemaCatalogEntry &schema, AlterInfo &info) {
+	if (info.type == AlterType::ALTER_DOMAIN) {
+		auto &domain_info = info.Cast<AlterDomainInfo>();
+		if (domain_info.alter_domain_type == AlterDomainType::SET_DEFAULT) {
+			binder.QualifyUserFunctions(schema, *domain_info.default_value);
+		} else if (domain_info.alter_domain_type == AlterDomainType::ADD_CONSTRAINT) {
+			binder.QualifyUserFunctions(schema, *domain_info.constraint->Cast<CheckConstraint>().expression);
+		}
+		return;
+	}
 	if (info.type != AlterType::ALTER_TABLE) {
 		return;
 	}
@@ -165,6 +176,12 @@ static void QualifyAlterUserFunctions(Binder &binder, const SchemaCatalogEntry &
 		extra_info["hint"] = hint;
 	}
 	throw CatalogException(extra_info, message);
+}
+
+static void VerifyDomain(const CatalogEntry &entry) {
+	if (!entry.Cast<TypeCatalogEntry>().IsDomain()) {
+		throw BinderException("%s is not a domain", entry.name.GetIdentifierName());
+	}
 }
 
 template <class LOOKUP>
@@ -290,8 +307,18 @@ unique_ptr<LogicalOperator> Binder::BindAlter(unique_ptr<AlterInfo> &info) {
 		return nullptr;
 	}
 	if (info->type == AlterType::ALTER_PERMISSIONS) {
-		if (!BindAlterPermissions(info->Cast<AlterPermissionsInfo>(), properties)) {
+		auto &permissions = info->Cast<AlterPermissionsInfo>();
+		if (!BindAlterPermissions(permissions, properties)) {
 			info.reset();
+			return nullptr;
+		}
+		if (permissions.is_domain) {
+			for (auto &object : permissions.objects) {
+				EntryLookupInfo lookup_info(CatalogType::TYPE_ENTRY, object.name);
+				if (auto entry = entry_retriever.GetEntry(AclMode::NoRights, lookup_info, info->if_not_found)) {
+					VerifyDomain(*entry);
+				}
+			}
 		}
 		return nullptr;
 	}
@@ -430,6 +457,10 @@ unique_ptr<LogicalOperator> Binder::BindAlter(unique_ptr<AlterInfo> &info) {
 	}
 
 	D_ASSERT(!entry->deleted);
+	if (info->type == AlterType::ALTER_DOMAIN ||
+	    (info->type == AlterType::SET_SCHEMA && info->Cast<SetSchemaInfo>().is_domain)) {
+		VerifyDomain(*entry);
+	}
 	optional_ptr<SchemaCatalogEntry> target;
 	if (auto new_schema = info->GetNewSchema()) {
 		EntryLookupInfo schema_lookup(CatalogType::SCHEMA_ENTRY,

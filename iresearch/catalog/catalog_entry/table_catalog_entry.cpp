@@ -293,17 +293,7 @@ static void VerifyCheckConstraint(ClientContext &context, const TableCatalogEntr
                                   DataChunk &chunk, const string &check_text) {
 	ExpressionExecutor executor(context, expr);
 	Vector result(LogicalType::INTEGER);
-	try {
-		executor.ExecuteExpression(chunk, result);
-	} catch (std::exception &ex) {
-		ErrorData error(ex);
-		throw ConstraintException("CHECK constraint failed on table %s with expression %s (Error: %s)", table.name,
-		                          check_text, error.RawMessage());
-	} catch (...) {
-		// LCOV_EXCL_START
-		throw ConstraintException("CHECK constraint failed on table %s with expression %s (Unknown Error)", table.name,
-		                          check_text);
-	} // LCOV_EXCL_STOP
+	executor.ExecuteExpression(chunk, result);
 	for (auto entry : result.Values<int32_t>()) {
 		if (entry.IsValid() && entry.GetValue() == 0) {
 			throw ConstraintException("CHECK constraint failed on table %s with expression %s", table.name, check_text);

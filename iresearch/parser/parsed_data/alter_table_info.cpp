@@ -159,12 +159,14 @@ CatalogType SetSchemaInfo::GetCatalogType() const {
 unique_ptr<AlterInfo> SetSchemaInfo::Copy() const {
 	auto result = make_uniq<SetSchemaInfo>(entry_catalog_type, GetAlterEntryData(), new_schema);
 	static_cast<RoutineReference &>(*result) = *this;
+	result->is_domain = is_domain;
 	return std::move(result);
 }
 
 string SetSchemaInfo::ToString() const {
 	string result = "ALTER ";
-	result += entry_catalog_type == CatalogType::MACRO_ENTRY
+	result += is_domain ? "DOMAIN"
+	          : entry_catalog_type == CatalogType::MACRO_ENTRY
 	              ? ParseInfo::RoutineKeyword(include_functions, include_procedures)
 	              : ParseInfo::TypeToString(entry_catalog_type);
 	result += " ";
@@ -228,6 +230,7 @@ unique_ptr<AlterInfo> AlterPermissionsInfo::Copy() const {
 	result->target_roles = target_roles;
 	result->default_schemas = default_schemas;
 	result->default_scopes = default_scopes;
+	result->is_domain = is_domain;
 	return std::move(result);
 }
 

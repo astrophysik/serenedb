@@ -4,12 +4,14 @@
 #include "iresearch/parser/keyword_helper.hpp"
 #include "iresearch/planner/binder.hpp"
 #include "iresearch/planner/constraints/list.hpp"
+#include "iresearch/planner/expression/bound_cast_expression.hpp"
 #include "iresearch/planner/expression/bound_constant_expression.hpp"
 #include "iresearch/planner/expression/bound_function_expression.hpp"
 #include "iresearch/planner/expression_binder/check_binder.hpp"
 #include "iresearch/planner/expression_binder/constant_binder.hpp"
 #include "iresearch/planner/parsed_data/bound_create_table_info.hpp"
 #include "iresearch/catalog/catalog_entry/type_catalog_entry.hpp"
+#include "iresearch/common/extension_type_info.hpp"
 #include "iresearch/catalog/standard_entry.hpp"
 #include "iresearch/planner/operator/logical_get.hpp"
 #include "iresearch/common/string.hpp"
@@ -51,10 +53,39 @@ static void VerifyCompressionType(ClientContext &context, BoundCreateTableInfo &
 	}
 }
 
+static unique_ptr<BoundConstraint> BindCheckExpression(Binder &binder, unique_ptr<BoundCheckConstraint> bound_check,
+                                                       const Identifier &table, const ColumnList &columns) {
+	// Bind the CHECK expression.
+	CheckBinder check_binder(binder, binder.context, table, columns, bound_check->bound_columns);
+
+	// Create a copy of the unbound expression because binding can invalidate it.
+	auto check_copy = bound_check->source.expression->Copy();
+
+	// Bind the constraint and reset the original expression.
+	bound_check->expression = check_binder.Bind(check_copy);
+	return std::move(bound_check);
+}
+
+static unique_ptr<BoundConstraint> BindDomainCheck(Binder &binder, const ColumnDefinition &column,
+                                                   const Identifier &table, const ColumnList &columns) {
+	auto value = make_uniq<CastExpression>(TypeCatalogEntry::StripDomains(column.Type()),
+	                                       make_uniq<ColumnRefExpression>(column.Name()));
+	auto checked = make_uniq<CastExpression>(column.Type(), std::move(value));
+	auto check = make_uniq<CheckConstraint>(make_uniq<ComparisonExpression>(
+	    ExpressionType::COMPARE_NOT_DISTINCT_FROM, std::move(checked), make_uniq<ColumnRefExpression>(column.Name())));
+	return BindCheckExpression(binder, make_uniq<BoundCheckConstraint>(std::move(check)), table, columns);
+}
+
 vector<unique_ptr<BoundConstraint>> Binder::BindConstraints(const TableCatalogEntry &table) {
 	auto binder = CreateTableBinder(context, table.ParentSchema(context), this);
 	binder->BindStoredDefinition();
-	return binder->BindConstraints(table.GetConstraints(), table.name, table.GetColumns());
+	auto bound_constraints = binder->BindConstraints(table.GetConstraints(), table.name, table.GetColumns());
+	for (auto &column : table.GetColumns().Physical()) {
+		if (TypeCatalogEntry::ContainsDomain(column.Type())) {
+			bound_constraints.push_back(BindDomainCheck(*binder, column, table.name, table.GetColumns()));
+		}
+	}
+	return bound_constraints;
 }
 
 vector<unique_ptr<BoundConstraint>> Binder::BindConstraints(const vector<unique_ptr<Constraint>> &constraints,
@@ -269,18 +300,22 @@ void Binder::QualifyUserFunctions(const SchemaCatalogEntry &home, ParsedExpressi
 	});
 }
 
-unique_ptr<ParsedExpression> Binder::QualifyTableExpression(ClientContext &context, const TableCatalogEntry &table,
+static unique_ptr<ParsedExpression> QualifySchemaExpression(ClientContext &context, const SchemaCatalogEntry &schema,
                                                             unique_ptr<ParsedExpression> expression) {
-	if (table.ParentCatalog().Compatibility() != SqlCompatibility::POSTGRES ||
-	    table.ParentCatalog().IsTemporaryCatalog()) {
+	auto &catalog = schema.ParentCatalog();
+	if (catalog.Compatibility() != SqlCompatibility::POSTGRES || catalog.IsTemporaryCatalog()) {
 		return expression;
 	}
-	CatalogEntryRetriever table_scope(NoCheck, context);
-	table_scope.SetTableSearchPath(table.ParentSchema(context));
+	CatalogEntryRetriever schema_scope(NoCheck, context);
+	schema_scope.SetTableSearchPath(schema);
 	ForEachName(
-	    table_scope, *expression,
-	    [&](TableExpressionName use) { use.Rename(FullName(use.entry, table.ParentCatalog())); }, true);
+	    schema_scope, *expression, [&](TableExpressionName use) { use.Rename(FullName(use.entry, catalog)); }, true);
 	return expression;
+}
+
+unique_ptr<ParsedExpression> Binder::QualifyTableExpression(ClientContext &context, const TableCatalogEntry &table,
+                                                            unique_ptr<ParsedExpression> expression) {
+	return QualifySchemaExpression(context, table.ParentSchema(context), std::move(expression));
 }
 
 static void RerootNames(ParsedExpression &expression, const Identifier &source, const Identifier &target,
@@ -311,6 +346,17 @@ void Binder::RerootTableExpressions(ClientContext &context, CreateTableInfo &inf
 	}
 }
 
+static unique_ptr<ParsedExpression> DomainDefaultValue(ClientContext &context, const LogicalType &type) {
+	auto domain = TypeCatalogEntry::TryGetDomain(context, type);
+	if (!domain) {
+		return nullptr;
+	}
+	if (!domain->domain_info->default_value) {
+		return make_uniq<CastExpression>(type, ConstantExpression::Null());
+	}
+	return QualifySchemaExpression(context, domain->ParentSchema(context), domain->domain_info->default_value->Copy());
+}
+
 unique_ptr<ParsedExpression> Binder::QualifiedGeneratedExpression(ClientContext &context,
                                                                   const TableCatalogEntry &table,
                                                                   const ColumnDefinition &column) {
@@ -320,6 +366,9 @@ unique_ptr<ParsedExpression> Binder::QualifiedGeneratedExpression(ClientContext 
 unique_ptr<ParsedExpression> Binder::QualifiedDefaultValue(ClientContext &context, const TableCatalogEntry &table,
                                                            const ColumnDefinition &column) {
 	if (!column.HasDefaultValue()) {
+		if (auto domain_default = DomainDefaultValue(context, column.Type())) {
+			return domain_default;
+		}
 		return ConstantExpression::FromValue(Value(column.Type()));
 	}
 	return QualifyTableExpression(context, table, column.DefaultValue().Copy());
@@ -509,19 +558,8 @@ vector<unique_ptr<BoundConstraint>> Binder::BindNewConstraints(BoundCreateTableI
 
 unique_ptr<BoundConstraint> BindCheckConstraint(Binder &binder, const Constraint &constraint, const Identifier &table,
                                                 const ColumnList &columns) {
-	auto &check = constraint.Cast<CheckConstraint>();
-	auto bound_constraint = make_uniq<BoundCheckConstraint>(check);
-	auto &bound_check = bound_constraint->Cast<BoundCheckConstraint>();
-
-	// Bind the CHECK expression.
-	CheckBinder check_binder(binder, binder.context, table, columns, bound_check.bound_columns);
-
-	// Create a copy of the unbound expression because binding can invalidate it.
-	auto check_copy = check.expression->Copy();
-
-	// Bind the constraint and reset the original expression.
-	bound_check.expression = check_binder.Bind(check_copy);
-	return std::move(bound_constraint);
+	return BindCheckExpression(binder, make_uniq<BoundCheckConstraint>(constraint.Cast<CheckConstraint>()), table,
+	                           columns);
 }
 
 unique_ptr<BoundConstraint> Binder::BindUniqueConstraint(const Constraint &constraint, const Identifier &table,
@@ -698,6 +736,10 @@ void Binder::BindGeneratedColumns(BoundCreateTableInfo &info, bool creates) {
 			BindLogicalType(col.TypeMutable());
 			table_binding->SetColumnType(i.index, col.Type());
 		}
+		if (col.Category() == TableColumnType::GENERATED_VIRTUAL && TypeCatalogEntry::ContainsDomain(col.Type())) {
+			throw NotImplementedException("virtual generated column \"%s\" cannot have a domain type",
+			                              col.Name().GetIdentifierName());
+		}
 
 		bound_indices.insert(i);
 	}
@@ -743,6 +785,12 @@ void Binder::BindDefaultValues(const ColumnList &columns, vector<unique_ptr<Expr
 			ConstantBinder default_value_binder(*binder, context, "DEFAULT value");
 			default_value_binder.target_type = column.Type();
 			bound_default = default_value_binder.Bind(default_copy);
+		} else if (auto domain_default = DomainDefaultValue(context, column.Type())) {
+			auto domain_binder = CreateBinder(context, this);
+			domain_binder->SetCatalogLookupCallback(nullptr);
+			ConstantBinder default_value_binder(*domain_binder, context, "DEFAULT value");
+			default_value_binder.target_type = column.Type();
+			bound_default = default_value_binder.Bind(domain_default);
 		} else {
 			// no default value specified: push a default value of constant null
 			bound_default = make_uniq<BoundConstantExpression>(Value(column.Type()));
@@ -1105,12 +1153,8 @@ static void BindSerialSequences(ClientContext &context, SchemaCatalogEntry &sche
 }
 
 static bool NamesUserType(const LogicalType &type, idx_t oid) {
-	if (type.HasExtensionInfo()) {
-		auto &properties = type.GetExtensionInfo()->properties;
-		auto entry = properties.find(ExtensionTypeInfo::CATALOG_OID_PROPERTY);
-		if (entry != properties.end()) {
-			return entry->second.GetValue<idx_t>() == oid;
-		}
+	if (auto catalog_oid = ExtensionTypeInfo::GetCatalogOid(type); catalog_oid.IsValid()) {
+		return catalog_oid.GetIndex() == oid;
 	}
 	switch (type.id()) {
 	case LogicalTypeId::STRUCT:

@@ -81,6 +81,7 @@ struct SetSchemaInfo : public AlterInfo, public RoutineReference {
 
 	CatalogType entry_catalog_type;
 	Identifier new_schema;
+	bool is_domain = false;
 
 public:
 	CatalogType GetCatalogType() const override;
@@ -128,6 +129,7 @@ struct AlterPermissionsInfo : public AlterInfo, public RoutineReference {
 	vector<idx_t> target_roles;
 	vector<string> default_schemas;
 	vector<idx_t> default_scopes;
+	bool is_domain = false;
 
 public:
 	CatalogType GetCatalogType() const override;

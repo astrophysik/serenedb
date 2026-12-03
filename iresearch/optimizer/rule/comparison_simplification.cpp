@@ -2,6 +2,7 @@
 #include "iresearch/optimizer/rule/comparison_simplification.hpp"
 
 #include "iresearch/common/helper.hpp"
+#include "iresearch/function/cast/default_casts.hpp"
 #include "iresearch/common/types/timestamp.hpp"
 #include "iresearch/execution/expression_executor.hpp"
 #include "iresearch/planner/expression/bound_constant_expression.hpp"
@@ -243,7 +244,10 @@ unique_ptr<Expression> ComparisonSimplificationRule::Apply(LogicalOperator &op, 
 
 		// Can we cast the constant at all?
 		string error_message;
-		auto new_constant = constant_value.TryCastAs(rewriter.context, target_type, &error_message, true);
+		auto new_constant =
+		    BoundCastExpression::GetBoundCast(cast_expression).UsesFunction(DefaultCasts::ReinterpretCast)
+		        ? optional<Value>(constant_value.WithType(target_type))
+		        : constant_value.TryCastAs(rewriter.context, target_type, &error_message, true);
 		if (!new_constant) {
 			return nullptr;
 		}

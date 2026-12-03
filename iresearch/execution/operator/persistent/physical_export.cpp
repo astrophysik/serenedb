@@ -78,16 +78,12 @@ static void WriteComments(stringstream &ss, CatalogEntry &entry) {
 
 bool PhysicalExport::QualifyUserTypes(LogicalType &type, const unordered_map<idx_t, QualifiedName> &user_types,
                                       bool nested_only) {
-	if (!nested_only && type.HasExtensionInfo()) {
-		auto &properties = type.GetExtensionInfo()->properties;
-		auto oid = properties.find(ExtensionTypeInfo::CATALOG_OID_PROPERTY);
-		if (oid != properties.end()) {
-			auto user_type = user_types.find(oid->second.GetValue<idx_t>());
-			if (user_type != user_types.end()) {
-				type = LogicalType::UNBOUND(
-				    make_uniq<TypeExpression>(user_type->second, vector<unique_ptr<ParsedExpression>>()));
-				return true;
-			}
+	if (auto oid = ExtensionTypeInfo::GetCatalogOid(type); !nested_only && oid.IsValid()) {
+		auto user_type = user_types.find(oid.GetIndex());
+		if (user_type != user_types.end()) {
+			type = LogicalType::UNBOUND(
+			    make_uniq<TypeExpression>(user_type->second, vector<unique_ptr<ParsedExpression>>()));
+			return true;
 		}
 	}
 	switch (type.id()) {

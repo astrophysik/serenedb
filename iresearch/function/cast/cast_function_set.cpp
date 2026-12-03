@@ -388,6 +388,10 @@ void CastFunctionSet::RegisterCastFunction(const LogicalType &source, const Logi
 	RegisterCastFunction(source, target, MapCastNode(bind_function, implicit_cast_cost));
 }
 
+void CastFunctionSet::RegisterBindCastFunction(BindCastFunction function) {
+	registered_bind_functions.push_back(std::move(function));
+}
+
 void CastFunctionSet::RegisterCastFunction(const LogicalType &source, const LogicalType &target, MapCastNode node) {
 	if (!map_info) {
 		// create the cast map and the cast map function

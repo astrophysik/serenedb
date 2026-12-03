@@ -526,8 +526,9 @@ unique_ptr<SQLStatement> PEGTransformerFactory::TransformAlterOwnerStatement(PEG
 		SetObjectTarget(*info, GrantObjectType(ObjectTypeKeyword(target.GetChild(0))),
 		                QualifiedName(Identifier(TransformColIdName(transformer, target.GetChild(1)))));
 	} else {
-		SetObjectTarget(*info, GrantObjectType(ObjectTypeKeyword(target.GetChild(0))),
-		                transformer.Transform<QualifiedName>(target.GetChild(2)));
+		auto keyword = ObjectTypeKeyword(target.GetChild(0));
+		SetObjectTarget(*info, GrantObjectType(keyword), transformer.Transform<QualifiedName>(target.GetChild(2)));
+		info->is_domain = keyword == "DOMAIN";
 		if (target.Child<OptionalParseResult>(1).HasResult()) {
 			info->if_not_found = OnEntryNotFound::RETURN_NULL;
 		}
