@@ -53,9 +53,9 @@
 #include <duckdb/parser/parsed_data/drop_info.hpp>
 #include <duckdb/parser/parsed_expression_iterator.hpp>
 #include <duckdb/planner/binder.hpp>
-#include <duckdb/planner/domain_check.hpp>
 #include <duckdb/planner/constraints/bound_check_constraint.hpp>
 #include <duckdb/planner/constraints/bound_not_null_constraint.hpp>
+#include <duckdb/planner/domain_constraints.hpp>
 #include <duckdb/planner/expression/bound_reference_expression.hpp>
 #include <duckdb/planner/expression_binder/alter_binder.hpp>
 #include <duckdb/planner/expression_iterator.hpp>
@@ -1600,8 +1600,8 @@ duckdb::unique_ptr<duckdb::Expression> SearchTableEntry::BindConversion(
   if (info.target_type == duckdb::LogicalType::UNKNOWN) {
     info.target_type = conversion->GetReturnType();
   }
-  conversion = duckdb::DomainCheck::AddCheck(context, &binder, std::move(conversion),
-                                             info.target_type);
+  conversion = duckdb::DomainConstraints::AddCheck(
+    context, &binder, std::move(conversion), info.target_type);
   duckdb::ExpressionIterator::VisitExpressionMutable<
     duckdb::BoundReferenceExpression>(
     conversion, [&](duckdb::BoundReferenceExpression& reference, auto&) {
