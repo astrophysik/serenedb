@@ -1485,6 +1485,7 @@ CatalogType:
     - CommentIndex
     - CommentSchema
     - CommentType
+    - CommentDomain
     - CommentColumn
     - CommentRole
     - TableOrView
