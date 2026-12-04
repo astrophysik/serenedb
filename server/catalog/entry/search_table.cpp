@@ -40,7 +40,6 @@
 #include <iresearch/common/helper.hpp>
 #include <iresearch/common/string_util.hpp>
 #include <iresearch/execution/expression_executor.hpp>
-#include <iresearch/planner/domain_constraints.hpp>
 #include <iresearch/formats/column/codecs/registry.hpp>
 #include <iresearch/formats/column/column_reader.hpp>
 #include <iresearch/formats/column/read_context.hpp>
@@ -1768,8 +1767,6 @@ duckdb::unique_ptr<duckdb::Expression> SearchTableEntry::BindConversion(
   if (info.target_type == duckdb::LogicalType::UNKNOWN) {
     info.target_type = conversion->GetReturnType();
   }
-  conversion = duckdb::DomainConstraints::AddCheck(
-    context, &binder, std::move(conversion), info.target_type);
   duckdb::ExpressionIterator::VisitExpressionMutable<
     duckdb::BoundReferenceExpression>(
     conversion, [&](duckdb::BoundReferenceExpression& reference, auto&) {

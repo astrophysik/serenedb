@@ -33,6 +33,7 @@
 #include <array>
 #include <cstring>
 #include <iresearch/catalog/catalog_entry/table_catalog_entry.hpp>
+#include <iresearch/catalog/catalog_entry/type_catalog_entry.hpp>
 #include <iresearch/catalog/catalog_entry_retriever.hpp>
 #include <iresearch/common/error_data.hpp>
 #include <iresearch/common/fault_points.hpp>
@@ -2088,7 +2089,10 @@ BindInfo PgWireSession<Kind>::ParseBindVars(std::string_view cursor,
                       ERR_MSG("invalid parameter length: ", length));
     }
     const auto format = FormatFor(input_formats, i);
-    auto type = ResolveExpectedType(prepared, stmt.TypeHints(), i);
+    // a parameter of a domain is decoded as its base type: binding it casts
+    // it to the domain, which checks it
+    auto type = duckdb::TypeCatalogEntry::StripDomains(
+      ResolveExpectedType(prepared, stmt.TypeHints(), i));
     const auto field = cursor.substr(0, length);
     duckdb::Value out;
     bool decoded = false;
