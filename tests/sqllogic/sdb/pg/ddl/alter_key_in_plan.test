@@ -90,6 +90,41 @@ statement ok
 DELETE FROM akp WHERE b IS NULL
 
 
+# The column is named whatever the types of the key's columns.
+statement ok
+CREATE TABLE akp_types (a int, s text, d date)
+
+
+statement ok
+INSERT INTO akp_types VALUES (1, 'a', DATE '2020-01-01'), (NULL, 'x', DATE '2020-01-02')
+
+
+statement error
+ALTER TABLE akp_types ADD PRIMARY KEY (a, s)
+----
+db error: ERROR: column "a" of relation "akp_types" contains null values
+
+
+statement error
+ALTER TABLE akp_types ADD PRIMARY KEY (a, d)
+----
+db error: ERROR: column "a" of relation "akp_types" contains null values
+
+
+statement ok
+UPDATE akp_types SET a = 2, s = NULL WHERE a IS NULL
+
+
+statement error
+ALTER TABLE akp_types ADD PRIMARY KEY (d, s)
+----
+db error: ERROR: column "s" of relation "akp_types" contains null values
+
+
+statement ok
+DROP TABLE akp_types
+
+
 # A NULL committed while ADD PRIMARY KEY's transaction is open fails its
 # commit.
 statement ok

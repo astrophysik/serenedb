@@ -28,6 +28,7 @@
 #include <duckdb/parser/expression/columnref_expression.hpp>
 #include <duckdb/parser/expression/conjunction_expression.hpp>
 #include <duckdb/parser/tableref/basetableref.hpp>
+#include <duckdb/planner/expression_binder.hpp>
 #include <duckdb/planner/expression_binder/where_binder.hpp>
 #include <duckdb/planner/operator/logical_alter.hpp>
 #include <duckdb/planner/operator/logical_empty_result.hpp>
@@ -68,6 +69,7 @@ duckdb::unique_ptr<duckdb::LogicalOperator> ViolationScanPlan(
   if (constraints.size() == 1) {
     return filter;
   }
+  duckdb::ExpressionBinder columns{binder, binder.context};
   duckdb::vector<duckdb::unique_ptr<duckdb::Expression>> projections;
   for (const auto& constraint : constraints) {
     duckdb::unique_ptr<duckdb::ParsedExpression> column =
@@ -75,7 +77,7 @@ duckdb::unique_ptr<duckdb::LogicalOperator> ViolationScanPlan(
         table.GetColumns()
           .GetColumn(constraint->Cast<duckdb::NotNullConstraint>().index)
           .Name());
-    projections.push_back(where.Bind(column));
+    projections.push_back(columns.Bind(column));
   }
   auto projection = duckdb::make_uniq<duckdb::LogicalProjection>(
     binder.GenerateTableIndex(), std::move(projections));
