@@ -26,6 +26,7 @@
 #include <absl/functional/function_ref.h>
 #include <absl/hash/hash.h>
 
+#include <atomic>
 #include <bitset>
 #include <duckdb/catalog/catalog_entry/trigger_catalog_entry.hpp>
 #include <duckdb/common/error_data.hpp>
@@ -1274,12 +1275,15 @@ uint64_t Writes::CheckSince(duckdb::ClientContext& context, StoreWrites& w,
       skipped.push_back(std::move(patched));
       own.emplace(now.State(), skipped);
     }
-    for (const auto& changed : ChangedRows(*verified.base, own ? *own : now)) {
-      read +=
-        (*row)->CheckSegment(context, *changed.segment, changed.rows.get(),
-                             changed.removed, CheckedRows::Existing);
-    }
-    return read;
+    const auto changed = ChangedRows(*verified.base, own ? *own : now);
+    std::atomic<uint64_t> checked = 0;
+    irs::On(context)(changed.size(), [&](size_t i) {
+      checked.fetch_add((*row)->CheckSegment(
+                          context, *changed[i].segment, changed[i].rows.get(),
+                          changed[i].removed, CheckedRows::Existing),
+                        std::memory_order_relaxed);
+    });
+    return checked.load(std::memory_order_relaxed);
   }
   const auto& spec = std::get<KeySpec>(verified.constraint);
   const LiveSegments seen{verified.base, {}};
@@ -2065,14 +2069,18 @@ void Writes::CatchUpRows(duckdb::ClientContext& context, StoreWrites& w,
     if (!live) {
       live.emplace(w.store->State(), w.changes.removals);
     }
-    const auto check = [&](const irs::WrittenSegment& segment) {
-      row->CheckSegment(context, segment.View(), nullptr,
-                        live->Removed(segment.segment->Id()), CheckedRows::New);
-    };
-    absl::c_for_each(w.own_segments, check);
-    if (w.piece.segment) {
-      check(w.piece);
+    std::vector<const irs::WrittenSegment*> written;
+    for (const auto& segment : w.own_segments) {
+      written.push_back(&segment);
     }
+    if (w.piece.segment) {
+      written.push_back(&w.piece);
+    }
+    irs::On(context)(written.size(), [&](size_t i) {
+      row->CheckSegment(context, written[i]->View(), nullptr,
+                        live->Removed(written[i]->segment->Id()),
+                        CheckedRows::New);
+    });
     w.rows_checked->push_back(row->Oid());
   }
 }

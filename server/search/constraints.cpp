@@ -40,6 +40,7 @@
 #include <duckdb/storage/data_table.hpp>
 #include <iresearch/index/table_filter_iterator.hpp>
 #include <iresearch/utils/assert.hpp>
+#include <iresearch/utils/parallel_for.hpp>
 #include <iresearch/utils/pg/errcodes.hpp>
 #include <iresearch/utils/pg/sql_exception_macro.hpp>
 #include <iresearch/utils/type_limits.hpp>
@@ -621,10 +622,11 @@ void CheckStoredRows(duckdb::ClientContext& context,
                      const StoreVersion& version,
                      const RowConstraint& constraint) {
   version.OpenColumns();
-  for (const auto& segment : version.Segments()) {
-    constraint.CheckSegment(context, segment, nullptr, nullptr,
+  const auto segments = version.Segments();
+  irs::On(context)(segments.size(), [&](size_t i) {
+    constraint.CheckSegment(context, segments[i], nullptr, nullptr,
                             CheckedRows::Existing);
-  }
+  });
 }
 
 }  // namespace sdb::search
