@@ -115,8 +115,7 @@ class AlterGlobalState final : public duckdb::GlobalSinkState {
     }
   }
 
-  [[noreturn]] void Violation(duckdb::DataChunk& violating) {
-    _floor = {};
+  [[noreturn]] void Violation(duckdb::DataChunk& violating) const {
     if (_constraints.size() == 1) {
       _constraints.front()->ThrowViolation();
     }
