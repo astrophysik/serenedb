@@ -51,6 +51,7 @@
 #include "connector/column_id.h"
 #include "connector/constraint_keys.h"
 #include "connector/search_sink_writer.hpp"
+#include "search/constraints.h"
 #include "search/hot_keys.h"
 #include "search/search_table_changes.h"
 #include "search/store.h"
@@ -108,11 +109,15 @@ struct StoreWrites {
   size_t checked_segments = 0;
   std::optional<LiveSegments> checked;
   bool merge_inserted = false;
-  struct VerifiedKey {
-    KeySpec spec;
-    std::shared_ptr<const StoreVersion> state;
+  struct Verified {
+    std::optional<KeySpec> key;
+    std::shared_ptr<const RowConstraint> row;
+    duckdb::Catalog* catalog = nullptr;
+    const catalog::SearchTableEntry* table = nullptr;
+    std::shared_ptr<const StoreVersion> base;
   };
-  std::vector<VerifiedKey> verified_keys;
+  std::vector<Verified> verified;
+  std::optional<std::vector<duckdb::idx_t>> rows_checked;
   // The unique keys of the rows this transaction removed, for every unique
   // key a foreign key references, and how many of them were checked; a key
   // first referenced after the transaction removed rows misses theirs until
@@ -326,8 +331,13 @@ class Writes {
                         const KeySpec& spec);
 
   void VerifyUniqueKey(duckdb::ClientContext& context,
-                       const std::shared_ptr<Store>& store,
-                       const KeySpec& spec);
+                       const std::shared_ptr<Store>& store, const KeySpec& spec,
+                       duckdb::Catalog& catalog);
+
+  void VerifyRows(const catalog::SearchTableEntry& table,
+                  std::shared_ptr<const RowConstraint> row);
+
+  void CatchUpVerified(duckdb::ClientContext& context, const Store& store);
 
   void PrepareCommit(duckdb::ClientContext& context);
   std::vector<LogSection> TakeLog(duckdb::ClientContext& context);
@@ -347,18 +357,23 @@ class Writes {
   bool HasOwnWrites(const Store& store);
   const StoreWrites::Pin& EnsurePin(duckdb::ClientContext& context,
                                     StoreWrites& w);
+  const std::shared_ptr<const StoreVersion>& SnapshotState(
+    const StoreWrites& w);
   Tick Snapshot() const noexcept {
     return _snapshot.load(std::memory_order_acquire);
   }
   void Adopt(StoreWrites& w, const catalog::SearchTableEntry& table);
-  void AddIndexKeys(StoreWrites& w, const catalog::SearchTableEntry& table);
+  void AddKeys(StoreWrites& w, const catalog::SearchTableEntry& table);
   void Flush(duckdb::ClientContext& context, StoreWrites& w);
   StoreWrites* Related(const Store& store, StoreWrites& w);
   // The catalog as it is now, with this transaction's own changes.
+  duckdb::CatalogTransaction Latest(duckdb::Catalog& catalog) const {
+    return duckdb::CatalogTransaction{catalog.GetDatabase(), _session,
+                                      duckdb::VisibilityBound::AllCommitted()};
+  }
   duckdb::CatalogTransaction Latest(
     const catalog::SearchTableEntry& table) const {
-    return duckdb::CatalogTransaction{table.catalog.GetDatabase(), _session,
-                                      duckdb::VisibilityBound::AllCommitted()};
+    return Latest(table.catalog);
   }
   void CheckChanged(const StoreWrites& w,
                     std::span<const StoreWrites::ChangedRows> changed);
@@ -372,6 +387,11 @@ class Writes {
   void CheckRemovedKeys(duckdb::ClientContext& context, StoreWrites& w,
                         bool commit);
   void CatchUpKeys(duckdb::ClientContext& context, StoreWrites& w);
+  void CatchUpRows(duckdb::ClientContext& context, StoreWrites& w, bool commit);
+  uint64_t CheckSince(duckdb::ClientContext& context, StoreWrites& w,
+                      const StoreWrites::Verified& verified,
+                      const LiveSegments& now);
+  void CheckVerified(duckdb::ClientContext& context, StoreWrites& w);
   std::shared_ptr<const StoreVersion> VerifyAllReferences(
     duckdb::ClientContext& context, const catalog::SearchTableEntry& table,
     const KeySpec& spec);

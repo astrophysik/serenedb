@@ -80,8 +80,8 @@
 #include "pg/progress_registry.h"
 #include "pg/types/logical.h"
 #include "query/config_variable_names.h"
+#include "search/constraints.h"
 #include "search/store.h"
-#include "search/table_keys.h"
 
 namespace sdb::connector {
 namespace {
@@ -534,8 +534,10 @@ duckdb::SinkFinalizeType SereneDBPhysicalCreateIndex::Finalize(
     RunSearchTableBackfill(context, *gstate.search_backfill, &gstate.progress);
     const auto& table = _relation.Cast<catalog::SearchTableEntry>();
     if (gstate.unique_key) {
-      ConnectionContext::Get(context).Transaction().SearchTxn().VerifyUniqueKey(
-        context, table.Storage(), *gstate.unique_key);
+      auto& writes = ConnectionContext::Get(context).Transaction().SearchTxn();
+      writes.VerifyUniqueKey(context, table.Storage(), *gstate.unique_key,
+                             table.catalog);
+      writes.CatchUpVerified(context, *table.Storage());
     }
     table.AdoptAsWritten(context);
     gstate.build_claim.Finish();

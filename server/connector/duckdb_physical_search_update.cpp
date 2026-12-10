@@ -47,6 +47,7 @@
 #include "connector/primary_key.h"
 #include "connector/row_position_deduplicator.h"
 #include "connector/search_sink_rows.h"
+#include "search/constraints.h"
 #include "search/search_table_changes.h"
 #include "search/store.h"
 
@@ -252,8 +253,7 @@ duckdb::SinkResultType SereneDBSearchUpdate::Sink(
       row.InitializeEmpty(gstate.table.types);
       row.data[index.index].Reference(chunk.data[it->input]);
       row.SetCardinalityUnsafe(num_rows);
-      duckdb::DataTable::VerifyRowConstraint(context.client, _table,
-                                             *constraint, row);
+      search::CheckNewRows(context.client, _table, *constraint, row);
     }
     const auto reader = gstate.sdb_txn->SearchTxn()
                           .PinnedVersion(context.client, *gstate.table.store)
@@ -302,8 +302,7 @@ duckdb::SinkResultType SereneDBSearchUpdate::Sink(
   duckdb::DataChunk new_row;
   new_row.InitializeEmpty(gstate.table.types);
   new_row.ReferenceColumns(chunk, gstate.new_row_src);
-  duckdb::DataTable::VerifyRowConstraints(context.client, _table, _constraints,
-                                          new_row);
+  search::CheckNewRows(context.client, _table, _constraints, new_row);
   lstate.rows.Append(context.client, gstate.table, new_row);
 
   if (lstate.returned) {

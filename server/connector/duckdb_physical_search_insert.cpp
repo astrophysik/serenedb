@@ -52,6 +52,7 @@
 #include "connector/row_position.h"
 #include "connector/search_sink_rows.h"
 #include "connector/search_sink_writer.hpp"
+#include "search/constraints.h"
 #include "search/search_table_changes.h"
 #include "search/store.h"
 #include "search/table_keys.h"
@@ -202,8 +203,7 @@ duckdb::SinkResultType SereneDBSearchInsert::Sink(
   }
   ReportProgress(context, chunk);
   if (_table) {
-    duckdb::DataTable::VerifyRowConstraints(context.client, *_table,
-                                            _constraints, chunk);
+    search::CheckNewRows(context.client, *_table, _constraints, chunk);
   }
   AppendRows(context, gstate, lstate, chunk);
   return duckdb::SinkResultType::NEED_MORE_INPUT;
@@ -326,8 +326,7 @@ duckdb::SinkResultType SereneDBSearchUpsert::Sink(
   auto& gstate = input.global_state.Cast<SearchUpsertGlobalState>();
   auto& lstate = input.local_state.Cast<SearchUpsertLocalState>();
   ReportProgress(context, chunk);
-  duckdb::DataTable::VerifyRowConstraints(context.client, *_table, _constraints,
-                                          chunk);
+  search::CheckNewRows(context.client, *_table, _constraints, chunk);
   const auto& column_ids = gstate.table.column_ids;
   if (!_replace) {
     const auto kept =

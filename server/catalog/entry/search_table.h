@@ -50,7 +50,7 @@
 #include "catalog/persistence/search_table.h"
 #include "connector/search_table_backfill.h"
 #include "query/config_variable_names.h"
-#include "search/key_spec.h"
+#include "search/constraints.h"
 #include "search/store_commit.h"
 #include "search/store_version.h"
 
@@ -197,10 +197,13 @@ class SearchTableEntry final : public duckdb::TableCatalogEntry {
   duckdb::idx_t Tablespace() const noexcept { return _tablespace; }
   void RequireCurrentSchema() const;
   const std::vector<search::KeySpec>& KeySpecs() const noexcept {
-    return _keys;
+    return _keys.Specs();
   }
   search::StoreRead RowsWithOwn(duckdb::ClientContext& context) const;
   void AdoptAsWritten(duckdb::ClientContext& context) const;
+  void RewriteRows(duckdb::ClientContext& context) const;
+  void VerifyKey(duckdb::ClientContext& context,
+                 const search::KeySpec& spec) const;
   bool PatchesColumns(std::span<const duckdb::PhysicalIndex> columns) const;
 
  private:
@@ -255,16 +258,12 @@ class SearchTableEntry final : public duckdb::TableCatalogEntry {
   void ApplyKeys() const;
   duckdb::unique_ptr<duckdb::CatalogEntry> AddKeyConstraint(
     duckdb::ClientContext& context, duckdb::AddConstraintInfo& info);
-  void VerifyKey(duckdb::ClientContext& context,
-                 const search::KeySpec& spec) const;
   connector::SearchBackfillTarget BackfillTarget(
     duckdb::ClientContext& context, irs::field_id field,
     duckdb::unique_ptr<duckdb::Expression> value) const;
   void Backfill(duckdb::ClientContext& context, irs::field_id field,
                 duckdb::unique_ptr<duckdb::Expression> value) const;
   void ReplaceStoreColumnsAtCommit(duckdb::ClientContext& context) const;
-  void VerifyExistingRows(duckdb::ClientContext& context,
-                          const duckdb::BoundConstraint& constraint) const;
   void AlterTriggers(duckdb::ClientContext& context,
                      duckdb::AlterTableInfo& info,
                      const duckdb::Identifier& name);
@@ -275,8 +274,7 @@ class SearchTableEntry final : public duckdb::TableCatalogEntry {
   SearchTableOptions _options;
   duckdb::idx_t _tablespace;
   uint64_t _schema_epoch = 0;
-  std::vector<search::KeySpec> _keys;
-  std::vector<std::shared_ptr<const search::Referencing>> _referencing;
+  search::TableKeys _keys;
 };
 
 inline bool IsSearchTable(const duckdb::CatalogEntry& entry) {
