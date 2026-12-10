@@ -96,6 +96,7 @@
 #include "pg/connection_context.h"
 #include "query/config.h"
 #include "query/config_variable_names.h"
+#include "search/constraints.h"
 #include "search/scorer_options.h"
 #include "search/store.h"
 #include "search/store_version.h"
@@ -440,7 +441,7 @@ SearchTableEntry::SearchTableEntry(
       oid, _options, GetColumns());
     _storage->MergeIndexConfig(oid, PrimaryKeyConfig(*this));
   }
-  _keys = search::TableKeys::Resolve(*this, transaction);
+  _keys = search::ResolveTableKeys(*this, transaction);
   if (fresh) {
     ApplyKeys();
     if (base.oid == 0) {
@@ -449,7 +450,14 @@ SearchTableEntry::SearchTableEntry(
   }
 }
 
-void SearchTableEntry::ApplyKeys() const { _keys.Apply(*_storage); }
+void SearchTableEntry::ApplyKeys() const {
+  std::vector<ConstraintKey> keys;
+  keys.reserve(_keys.specs.size());
+  for (const auto& spec : _keys.specs) {
+    keys.push_back(spec.key);
+  }
+  _storage->SetConstraintKeys(std::move(keys));
+}
 
 namespace {
 
@@ -650,8 +658,7 @@ bool SearchTableEntry::PatchesColumns(
     const auto& column = list.GetColumn(index);
     const auto field = connector::TableColumnId(column);
     return irs::ColumnPatch::Patchable(column.Type()) &&
-           !(config && (config->ReadsColumn(field) ||
-                        search::KeysColumn(*config, field))) &&
+           !(config && search::IndexesColumn(*config, field)) &&
            absl::c_none_of(KeySpecs(), [&](const search::KeySpec& spec) {
              return absl::c_contains(spec.key.columns, field);
            });
@@ -770,7 +777,10 @@ duckdb::TableStorageInfo SearchTableEntry::GetStorageInfo(
   const auto transaction = catalog.GetCatalogTransaction(context);
   auto& oids = catalog.Cast<BaseCatalog>().Oids();
   for (const auto& key : _storage->Config()->constraint_keys) {
-    if (_keys.Has(key.field) ||
+    if (absl::c_any_of(_keys.specs,
+                       [&](const search::KeySpec& spec) {
+                         return spec.key.field == key.field;
+                       }) ||
         absl::c_linear_search(key.columns, irs::field_limits::invalid()) ||
         !oids.Find(transaction, key.field)) {
       continue;
@@ -1160,7 +1170,7 @@ duckdb::unique_ptr<duckdb::CatalogEntry>
 SearchTableEntry::AddVerifiedConstraints(duckdb::ClientContext& context,
                                          duckdb::AlterTableInfo& info) {
   auto definition = Definition();
-  for (auto& added : search::NewConstraintsOf(*this, info).constraints) {
+  for (auto& added : search::ConstraintsAddedBy(*this, info).row_constraints) {
     definition->constraints.push_back(std::move(added));
   }
   return Altered(context, info, std::move(definition));
@@ -1344,7 +1354,7 @@ duckdb::unique_ptr<duckdb::CatalogEntry> SearchTableEntry::AddKeyConstraint(
   }
   auto definition = Definition();
   definition->constraints.push_back(constraint.Copy());
-  for (auto& added : search::NewConstraintsOf(*this, info).constraints) {
+  for (auto& added : search::ConstraintsAddedBy(*this, info).row_constraints) {
     definition->constraints.push_back(std::move(added));
   }
   auto altered = Altered(context, info, std::move(definition));

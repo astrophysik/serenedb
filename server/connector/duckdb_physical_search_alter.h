@@ -32,7 +32,7 @@
 
 namespace sdb::connector {
 
-duckdb::unique_ptr<duckdb::LogicalOperator> BindAlterConstraintOnSearchTable(
+duckdb::unique_ptr<duckdb::LogicalOperator> BindConstraintAlter(
   duckdb::Binder& binder, const catalog::SearchTableEntry& table,
   duckdb::unique_ptr<duckdb::AlterTableInfo> info);
 

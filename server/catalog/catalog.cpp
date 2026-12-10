@@ -773,8 +773,8 @@ SereneDBCatalog::BindAlterConstraint(
     return duckdb::make_uniq<duckdb::LogicalAlter>(
       duckdb::unique_ptr<duckdb::AlterInfo>{std::move(info)});
   }
-  return connector::BindAlterConstraintOnSearchTable(
-    binder, table.Cast<SearchTableEntry>(), std::move(info));
+  return connector::BindConstraintAlter(binder, table.Cast<SearchTableEntry>(),
+                                        std::move(info));
 }
 
 duckdb::PhysicalOperator& SereneDBCatalog::PlanAlter(

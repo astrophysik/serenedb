@@ -585,6 +585,48 @@ statement ok
 DROP TABLE acip_explain
 
 
+# Without catch-up passes in the statement, the rows committed meanwhile are
+# still checked at COMMIT.
+statement ok
+CREATE TABLE acip_passes (a int, b int)
+
+
+statement ok
+INSERT INTO acip_passes SELECT g, g FROM generate_series(1, 2000) g
+
+
+statement ok
+SET sdb_constraint_catch_up_passes = 0
+
+
+statement ok
+BEGIN
+
+
+statement ok
+ALTER TABLE acip_passes ADD CONSTRAINT acip_passes_b_pos CHECK (b > 0)
+
+
+connection writer
+statement ok
+INSERT INTO acip_passes VALUES (2001, -1)
+
+
+connection default
+statement error
+COMMIT
+----
+db error: ERROR: check constraint "acip_passes_b_pos" of relation "acip_passes" is violated by some row
+
+
+statement ok
+RESET sdb_constraint_catch_up_passes
+
+
+statement ok
+DROP TABLE acip_passes
+
+
 # Compaction merges the segments the scan checked before the ALTER commits.
 # The merged rows are not checked again, and none of the others is skipped:
 # a row committed after the scan, a row changed in place after the scan, and

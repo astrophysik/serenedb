@@ -38,7 +38,7 @@
 #include <vector>
 
 #include "catalog/entry/inverted_index.h"
-#include "search/constraints.h"
+#include "search/key_spec.h"
 #include "search/store_version.h"
 
 namespace sdb::search {

@@ -55,7 +55,6 @@
 #include "search/store_version.h"
 
 namespace sdb::search {
-namespace {
 
 const catalog::SearchTableEntry* TableByOid(
   const catalog::SearchTableEntry& table, duckdb::idx_t oid,
@@ -70,6 +69,8 @@ const catalog::SearchTableEntry* TableByOid(
   }
   return &entry->Cast<catalog::SearchTableEntry>();
 }
+
+namespace {
 
 const catalog::SearchTableEntry* ReferencedTable(
   const catalog::SearchTableEntry& table,
@@ -106,8 +107,8 @@ const duckdb::Constraint* ReferencedKey(
 
 }  // namespace
 
-TableKeys TableKeys::Resolve(const catalog::SearchTableEntry& table,
-                             duckdb::CatalogTransaction transaction) {
+TableKeys ResolveTableKeys(const catalog::SearchTableEntry& table,
+                           duckdb::CatalogTransaction transaction) {
   TableKeys keys;
   const auto& columns = table.GetColumns();
   const auto add_column = [&](KeySpec& spec,
@@ -126,7 +127,7 @@ TableKeys TableKeys::Resolve(const catalog::SearchTableEntry& table,
       for (const auto index : unique.GetLogicalIndexes(columns)) {
         add_column(spec, columns.GetColumn(index));
       }
-      keys._specs.push_back(std::move(spec));
+      keys.specs.push_back(std::move(spec));
       continue;
     }
     if (constraint->type != duckdb::ConstraintType::FOREIGN_KEY) {
@@ -154,7 +155,7 @@ TableKeys TableKeys::Resolve(const catalog::SearchTableEntry& table,
       for (const auto& name : fk.fk_columns) {
         add_column(spec, columns.GetColumn(name));
       }
-      keys._specs.push_back(std::move(spec));
+      keys.specs.push_back(std::move(spec));
       continue;
     }
     spec.self_reference =
@@ -193,29 +194,16 @@ TableKeys TableKeys::Resolve(const catalog::SearchTableEntry& table,
                   .field = spec.key.field,
                   .referenced = spec.referenced_field});
     parent->Storage()->AddReferencing(referencing);
-    keys._referencing.push_back(std::move(referencing));
-    keys._specs.push_back(std::move(spec));
+    keys.referencing.push_back(std::move(referencing));
+    keys.specs.push_back(std::move(spec));
   }
   return keys;
 }
 
-bool TableKeys::Has(irs::field_id field) const noexcept {
-  return absl::c_any_of(
-    _specs, [&](const KeySpec& spec) { return spec.key.field == field; });
-}
-
-void TableKeys::Apply(StoreLayout& store) const {
-  std::vector<catalog::ConstraintKey> keys;
-  keys.reserve(_specs.size());
-  for (const auto& spec : _specs) {
-    keys.push_back(spec.key);
-  }
-  store.SetConstraintKeys(std::move(keys));
-}
-
-bool KeysColumn(const catalog::InvertedIndexConfig& config,
-                irs::field_id column) noexcept {
-  return absl::c_any_of(config.constraint_keys,
+bool IndexesColumn(const catalog::InvertedIndexConfig& config,
+                   irs::field_id column) noexcept {
+  return config.ReadsColumn(column) ||
+         absl::c_any_of(config.constraint_keys,
                         [&](const catalog::ConstraintKey& key) {
                           return absl::c_linear_search(key.columns, column);
                         });
@@ -408,12 +396,12 @@ bool HasNotNull(std::span<const duckdb::unique_ptr<duckdb::Constraint>> all,
   });
 }
 
-NewConstraints NewConstraintsOf(const duckdb::TableCatalogEntry& table,
-                                const duckdb::AlterTableInfo& info) {
-  NewConstraints added;
+AddedConstraints ConstraintsAddedBy(const duckdb::TableCatalogEntry& table,
+                                    const duckdb::AlterTableInfo& info) {
+  AddedConstraints added;
   const auto not_null = [&](duckdb::LogicalIndex column) {
     if (!HasNotNull(table.GetConstraints(), column)) {
-      added.constraints.push_back(
+      added.row_constraints.push_back(
         duckdb::make_uniq<duckdb::NotNullConstraint>(column));
     }
   };
@@ -431,7 +419,7 @@ NewConstraints NewConstraintsOf(const duckdb::TableCatalogEntry& table,
   const auto& constraint = *info.Cast<duckdb::AddConstraintInfo>().constraint;
   switch (constraint.type) {
     case duckdb::ConstraintType::CHECK:
-      added.constraints.push_back(constraint.Copy());
+      added.row_constraints.push_back(constraint.Copy());
       break;
     case duckdb::ConstraintType::UNIQUE: {
       const auto& unique = constraint.Cast<duckdb::UniqueConstraint>();
@@ -443,12 +431,12 @@ NewConstraints NewConstraintsOf(const duckdb::TableCatalogEntry& table,
           not_null(column);
         }
       }
-      added.has_key_constraint = true;
+      added.adds_key = true;
       break;
     }
     case duckdb::ConstraintType::FOREIGN_KEY:
-      added.has_key_constraint = constraint.Cast<duckdb::ForeignKeyConstraint>()
-                                   .info.IsAppendConstraint();
+      added.adds_key = constraint.Cast<duckdb::ForeignKeyConstraint>()
+                         .info.IsAppendConstraint();
       break;
     default:
       break;
@@ -456,7 +444,7 @@ NewConstraints NewConstraintsOf(const duckdb::TableCatalogEntry& table,
   return added;
 }
 
-duckdb::unique_ptr<duckdb::ParsedExpression> Violation(
+duckdb::unique_ptr<duckdb::ParsedExpression> ViolationPredicate(
   const duckdb::TableCatalogEntry& table,
   const duckdb::Constraint& constraint) {
   if (constraint.type == duckdb::ConstraintType::NOT_NULL) {
@@ -491,13 +479,13 @@ RowConstraint::RowConstraint(const duckdb::TableCatalogEntry& table,
     _types{table.GetTypes()} {
   const auto& columns = table.GetColumns();
   const auto read = [&](duckdb::PhysicalIndex index) {
-    _columns.push_back(irs::ColumnstoreProjection{
+    _projections.push_back(irs::ColumnstoreProjection{
       .output_slot = index.index,
       .column_id = connector::TableColumnId(columns.GetColumn(index))});
   };
   if (_type == duckdb::ConstraintType::NOT_NULL) {
     const auto index = _bound->Cast<duckdb::BoundNotNullConstraint>().index;
-    _column = index.index;
+    _not_null_column = index.index;
     _name = columns.GetColumn(index).Name().GetIdentifierName();
     read(index);
     return;
@@ -507,10 +495,11 @@ RowConstraint::RowConstraint(const duckdb::TableCatalogEntry& table,
   absl::c_for_each(check.bound_columns, read);
 }
 
-bool RowConstraint::Reads(irs::field_id column) const noexcept {
-  return absl::c_any_of(_columns, [&](const irs::ColumnstoreProjection& read) {
-    return read.column_id == column;
-  });
+bool RowConstraint::ReadsColumn(irs::field_id column) const noexcept {
+  return absl::c_any_of(_projections,
+                        [&](const irs::ColumnstoreProjection& read) {
+                          return read.column_id == column;
+                        });
 }
 
 void RowConstraint::ThrowViolation() const {
@@ -525,37 +514,26 @@ void RowConstraint::ThrowViolation() const {
                           table, "\" is violated by some row"));
 }
 
-void RowConstraint::CheckRows(duckdb::ClientContext& context,
-                              duckdb::DataChunk& rows,
-                              CheckedRows checked) const {
-  if (checked == CheckedRows::New) {
-    duckdb::DataTable::VerifyRowConstraint(context, _table, *_bound, rows);
-    return;
-  }
-  if (_type == duckdb::ConstraintType::NOT_NULL) {
-    if (duckdb::VectorOperations::HasNull(rows.data[_column])) {
-      ThrowViolation();
-    }
-    return;
-  }
-  duckdb::ExpressionExecutor executor{
-    context, *_bound->Cast<duckdb::BoundCheckConstraint>().expression};
-  duckdb::Vector result{duckdb::LogicalType::INTEGER};
-  executor.ExecuteExpression(rows, result);
-  for (const auto entry : result.Values<int32_t>()) {
-    if (entry.IsValid() && entry.GetValue() == 0) {
-      ThrowViolation();
-    }
-  }
-}
-
 uint64_t RowConstraint::CheckSegment(duckdb::ClientContext& context,
                                      const irs::SegmentView& segment,
-                                     const irs::DocumentMask* docs,
-                                     const irs::DocumentMask* removed,
+                                     const irs::DocumentMask* selected,
+                                     const irs::DocumentMask* skipped,
                                      CheckedRows checked) const {
+  auto& allocator = duckdb::Allocator::Get(context);
+  duckdb::vector<bool> read_columns(_types.size());
+  for (const auto& column : _projections) {
+    read_columns[column.output_slot] = true;
+  }
   duckdb::DataChunk chunk;
-  chunk.Initialize(duckdb::Allocator::Get(context), _types);
+  chunk.Initialize(allocator, _types, read_columns);
+  std::optional<duckdb::ExpressionExecutor> executor;
+  duckdb::DataChunk results;
+  if (checked == CheckedRows::Existing &&
+      _type == duckdb::ConstraintType::CHECK) {
+    executor.emplace(context,
+                     *_bound->Cast<duckdb::BoundCheckConstraint>().expression);
+    results.Initialize(allocator, {duckdb::LogicalType::INTEGER});
+  }
   irs::ColFilterStateCache filter_states;
   duckdb::SelectionVector live{STANDARD_VECTOR_SIZE +
                                irs::doc_limits::kDocsSlack};
@@ -564,11 +542,11 @@ uint64_t RowConstraint::CheckSegment(duckdb::ClientContext& context,
   const auto check = [&](duckdb::DataChunk& rows, uint64_t row,
                          std::span<const duckdb::sel_t> live_rows) {
     context.InterruptCheck();
-    if (removed) {
+    if (skipped) {
       duckdb::idx_t count = 0;
       for (duckdb::idx_t i = 0; i != rows.size(); ++i) {
         const auto at = live_rows.empty() ? i : live_rows[i];
-        if (!removed->Contains(
+        if (!skipped->Contains(
               static_cast<irs::doc_id_t>(irs::doc_limits::min() + row + at))) {
           kept.set_index(count++, i);
         }
@@ -581,22 +559,36 @@ uint64_t RowConstraint::CheckSegment(duckdb::ClientContext& context,
       }
     }
     read += rows.size();
-    CheckRows(context, rows, checked);
+    if (checked == CheckedRows::New) {
+      duckdb::DataTable::VerifyRowConstraint(context, _table, *_bound, rows);
+    } else if (!executor) {
+      if (duckdb::VectorOperations::HasNull(rows.data[_not_null_column])) {
+        ThrowViolation();
+      }
+    } else {
+      results.Reset();
+      executor->ExecuteExpression(rows, results.data[0]);
+      for (const auto entry : results.data[0].Values<int32_t>()) {
+        if (entry.IsValid() && entry.GetValue() == 0) {
+          ThrowViolation();
+        }
+      }
+    }
     return true;
   };
-  if (!docs) {
-    connector::ScanLiveRows(context, segment, 0, segment.Docs(), _columns,
+  if (!selected) {
+    connector::ScanLiveRows(context, segment, 0, segment.Docs(), _projections,
                             filter_states, live, chunk, check);
     return read;
   }
-  irs::DocumentMask::Cursor cursor{*docs};
+  irs::DocumentMask::Cursor cursor{*selected};
   std::array<irs::MaskRun, 64> runs;
   while (const auto count = cursor.ReadRuns(runs)) {
     for (const auto& run : std::span{runs}.first(count)) {
       connector::ScanLiveRows(context, segment,
                               run.min - irs::doc_limits::min(),
-                              run.max + 1 - irs::doc_limits::min(), _columns,
-                              filter_states, live, chunk, check);
+                              run.max + 1 - irs::doc_limits::min(),
+                              _projections, filter_states, live, chunk, check);
     }
   }
   return read;

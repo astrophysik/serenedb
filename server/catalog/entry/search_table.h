@@ -50,7 +50,7 @@
 #include "catalog/persistence/search_table.h"
 #include "connector/search_table_backfill.h"
 #include "query/config_variable_names.h"
-#include "search/constraints.h"
+#include "search/key_spec.h"
 #include "search/store_commit.h"
 #include "search/store_version.h"
 
@@ -197,7 +197,7 @@ class SearchTableEntry final : public duckdb::TableCatalogEntry {
   duckdb::idx_t Tablespace() const noexcept { return _tablespace; }
   void RequireCurrentSchema() const;
   const std::vector<search::KeySpec>& KeySpecs() const noexcept {
-    return _keys.Specs();
+    return _keys.specs;
   }
   search::StoreRead RowsWithOwn(duckdb::ClientContext& context) const;
   void AdoptAsWritten(duckdb::ClientContext& context) const;

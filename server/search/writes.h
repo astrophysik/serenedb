@@ -110,13 +110,13 @@ struct StoreWrites {
   size_t checked_segments = 0;
   std::optional<LiveSegments> checked;
   bool merge_inserted = false;
-  struct Verified {
+  struct VerifiedConstraint {
     std::variant<KeySpec, std::shared_ptr<const RowConstraint>> constraint;
     const catalog::SearchTableEntry* table = nullptr;
-    std::shared_ptr<const StoreVersion> base;
+    std::shared_ptr<const StoreVersion> checked_version;
   };
-  std::vector<Verified> verified;
-  std::optional<std::vector<duckdb::idx_t>> rows_checked;
+  std::vector<VerifiedConstraint> verified;
+  std::vector<duckdb::idx_t> checked_row_constraints;
   // The unique keys of the rows this transaction removed, for every unique
   // key a foreign key references, and how many of them were checked; a key
   // first referenced after the transaction removed rows misses theirs until
@@ -333,8 +333,8 @@ class Writes {
                        const catalog::SearchTableEntry& table,
                        const KeySpec& spec);
 
-  void VerifyRows(const catalog::SearchTableEntry& table,
-                  std::shared_ptr<const RowConstraint> row);
+  void RecordVerified(const catalog::SearchTableEntry& table,
+                      std::shared_ptr<const RowConstraint> constraint);
 
   void CatchUpVerified(duckdb::ClientContext& context, const Store& store);
 
@@ -387,10 +387,9 @@ class Writes {
                         bool commit);
   void CatchUpKeys(duckdb::ClientContext& context, StoreWrites& w);
   void CatchUpRows(duckdb::ClientContext& context, StoreWrites& w, bool commit);
-  bool Declared(const StoreWrites& w,
-                const StoreWrites::Verified& verified) const;
+  bool StillDeclared(const StoreWrites::VerifiedConstraint& verified) const;
   uint64_t CheckSince(duckdb::ClientContext& context, StoreWrites& w,
-                      const StoreWrites::Verified& verified,
+                      const StoreWrites::VerifiedConstraint& verified,
                       const LiveSegments& now);
   void CheckVerified(duckdb::ClientContext& context, StoreWrites& w);
   std::shared_ptr<const StoreVersion> VerifyAllReferences(

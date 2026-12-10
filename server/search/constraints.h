@@ -21,10 +21,12 @@
 #pragma once
 
 #include <cstdint>
+#include <duckdb/catalog/catalog_entry/table_catalog_entry.hpp>
 #include <duckdb/catalog/catalog_transaction.hpp>
 #include <duckdb/common/identifier.hpp>
 #include <duckdb/common/types.hpp>
 #include <duckdb/common/types/data_chunk.hpp>
+#include <duckdb/main/client_context.hpp>
 #include <duckdb/parser/constraint.hpp>
 #include <duckdb/parser/parsed_data/alter_table_info.hpp>
 #include <duckdb/parser/parsed_expression.hpp>
@@ -42,74 +44,24 @@
 #include <vector>
 
 #include "catalog/entry/inverted_index.h"
+#include "catalog/entry/search_table.h"
+#include "search/key_spec.h"
+#include "search/store_version.h"
 
-namespace duckdb {
-
-class ClientContext;
-class TableCatalogEntry;
-
-}  // namespace duckdb
-namespace sdb::catalog {
-
-class SearchTableEntry;
-
-}  // namespace sdb::catalog
 namespace sdb::search {
 
-class StoreLayout;
-class StoreVersion;
-
-enum class KeyKind : uint8_t {
-  Unique,
-  Reference,
-};
-
-// A key a table enforces: the rows' sort key over `key.columns`, written as a
-// term under `key.field`. A unique key refuses a second live row holding a
-// value; a reference key needs the referenced table to hold every value.
-struct KeySpec {
-  KeyKind kind = KeyKind::Unique;
-  catalog::ConstraintKey key;
-  std::string constraint;
-  std::vector<std::string> names;
-  // The types the key's values are encoded as.
-  duckdb::vector<duckdb::LogicalType> types;
-  bool deferred = false;
-  // Reference only: the referenced table and the field of its unique key the
-  // values must be held in. The key's columns follow that unique key's order.
-  duckdb::idx_t referenced_table = 0;
-  bool self_reference = false;
-  duckdb::Identifier referenced;
-  irs::field_id referenced_field = 0;
-};
-
-// A foreign key of table `table` whose key `field` must be held in the
-// referenced table's unique key `referenced`. Every catalog version of the
-// referencing table holds its own, and the referenced table's store tracks
-// them while any is alive, so a version that no longer declares the key may
-// still be counted.
-struct Referencing {
-  duckdb::idx_t table = 0;
-  irs::field_id field = 0;
-  irs::field_id referenced = 0;
-};
-
-class TableKeys {
- public:
-  static TableKeys Resolve(const catalog::SearchTableEntry& table,
+TableKeys ResolveTableKeys(const catalog::SearchTableEntry& table,
                            duckdb::CatalogTransaction transaction);
 
-  const std::vector<KeySpec>& Specs() const noexcept { return _specs; }
-  bool Has(irs::field_id field) const noexcept;
-  void Apply(StoreLayout& store) const;
+// An index or a key of the store with `config` reads `column`, so an in-place
+// patch of it would leave them stale.
+bool IndexesColumn(const catalog::InvertedIndexConfig& config,
+                   irs::field_id column) noexcept;
 
- private:
-  std::vector<KeySpec> _specs;
-  std::vector<std::shared_ptr<const Referencing>> _referencing;
-};
-
-bool KeysColumn(const catalog::InvertedIndexConfig& config,
-                irs::field_id column) noexcept;
+// The search table `oid` in the catalog of `table`, as `transaction` sees it.
+const catalog::SearchTableEntry* TableByOid(
+  const catalog::SearchTableEntry& table, duckdb::idx_t oid,
+  duckdb::CatalogTransaction transaction);
 
 // The table reference key `spec` of `table` references, as `transaction`
 // sees it.
@@ -166,14 +118,14 @@ bool IsNotNullOn(const duckdb::Constraint& constraint,
 bool HasNotNull(std::span<const duckdb::unique_ptr<duckdb::Constraint>> all,
                 duckdb::LogicalIndex column) noexcept;
 
-struct NewConstraints {
-  std::vector<duckdb::unique_ptr<duckdb::Constraint>> constraints;
-  bool has_key_constraint = false;
+struct AddedConstraints {
+  std::vector<duckdb::unique_ptr<duckdb::Constraint>> row_constraints;
+  bool adds_key = false;
 };
 
-NewConstraints NewConstraintsOf(const duckdb::TableCatalogEntry& table,
-                                const duckdb::AlterTableInfo& info);
-duckdb::unique_ptr<duckdb::ParsedExpression> Violation(
+AddedConstraints ConstraintsAddedBy(const duckdb::TableCatalogEntry& table,
+                                    const duckdb::AlterTableInfo& info);
+duckdb::unique_ptr<duckdb::ParsedExpression> ViolationPredicate(
   const duckdb::TableCatalogEntry& table, const duckdb::Constraint& constraint);
 void NameCheckConstraint(const duckdb::TableCatalogEntry& table,
                          duckdb::Constraint& constraint);
@@ -192,16 +144,11 @@ class RowConstraint {
   duckdb::ConstraintType Type() const noexcept { return _type; }
   duckdb::idx_t Oid() const noexcept { return _oid; }
   const std::string& Name() const noexcept { return _name; }
-  std::span<const irs::ColumnstoreProjection> Columns() const noexcept {
-    return _columns;
-  }
-  bool Reads(irs::field_id column) const noexcept;
-  void CheckRows(duckdb::ClientContext& context, duckdb::DataChunk& rows,
-                 CheckedRows checked) const;
+  bool ReadsColumn(irs::field_id column) const noexcept;
   uint64_t CheckSegment(duckdb::ClientContext& context,
                         const irs::SegmentView& segment,
-                        const irs::DocumentMask* docs,
-                        const irs::DocumentMask* removed,
+                        const irs::DocumentMask* selected,
+                        const irs::DocumentMask* skipped,
                         CheckedRows checked) const;
   [[noreturn]] void ThrowViolation() const;
 
@@ -210,8 +157,8 @@ class RowConstraint {
   duckdb::unique_ptr<duckdb::BoundConstraint> _bound;
   duckdb::ConstraintType _type;
   duckdb::idx_t _oid;
-  duckdb::idx_t _column = 0;
-  std::vector<irs::ColumnstoreProjection> _columns;
+  duckdb::idx_t _not_null_column = 0;
+  std::vector<irs::ColumnstoreProjection> _projections;
   duckdb::vector<duckdb::LogicalType> _types;
   std::string _name;
 };
