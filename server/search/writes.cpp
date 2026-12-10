@@ -444,6 +444,25 @@ void CheckPatchedColumns(const StoreWrites& w) {
   }
 }
 
+void RequireWritable(const StoreWrites& w) {
+  if (!w.dropping && (w.store->Dropped() ||
+                      w.store->ExclusiveClaim() == Store::Exclusive::Drop)) {
+    THROW_SQL_ERROR(
+      ERR_CODE(ERRCODE_T_R_SERIALIZATION_FAILURE),
+      ERR_MSG("Attempting to write to table ",
+              w.owner->name.GetIdentifierName(), " but another transaction ",
+              w.store->Dropped() ? "dropped" : "is dropping", " it"));
+  }
+  if (w.table && (w.changes.HasBufferedRows() || w.piece.segment ||
+                  !w.changes.patches.empty() || !w.own_segments.empty())) {
+    w.table->RequireCurrentSchema();
+  }
+  if (w.version && *w.version != w.store->Version()) {
+    ThrowConcurrentUpdate();
+  }
+  CheckPatchedColumns(w);
+}
+
 }  // namespace
 
 void Writes::FollowVersion(const Store& store, uint64_t before) {
@@ -2226,6 +2245,7 @@ void Writes::PrepareCommit(duckdb::ClientContext& context) {
         (changes.Empty() && w.own_segments.empty() && !w.manifest)) {
       continue;
     }
+    RequireWritable(w);
     if (changes.HasBufferedRows() || !changes.removals.empty()) {
       SDB_IF_FAILURE("search_feed_pending_fails") {
         THROW_SQL_ERROR(ERR_MSG("intentional debug error"));
@@ -2293,7 +2313,7 @@ void Writes::PrepareCommit(duckdb::ClientContext& context) {
   }
   for (auto& [store_id, w] : _writes) {
     if (w.prepared) {
-      CheckPatchedColumns(w);
+      RequireWritable(w);
       CatchUpKeys(context, w);
       CatchUpRows(context, w, false);
       SDB_PARK_ONCE_ON_FAILURE("search_commit_prepared");
@@ -2306,22 +2326,7 @@ std::vector<LogSection> Writes::TakeLog(duckdb::ClientContext& context) {
     if (!w.prepared) {
       continue;
     }
-    if (!w.dropping && (w.store->Dropped() ||
-                        w.store->ExclusiveClaim() == Store::Exclusive::Drop)) {
-      THROW_SQL_ERROR(
-        ERR_CODE(ERRCODE_T_R_SERIALIZATION_FAILURE),
-        ERR_MSG("Attempting to write to table ",
-                w.owner->name.GetIdentifierName(), " but another transaction ",
-                w.store->Dropped() ? "dropped" : "is dropping", " it"));
-    }
-    if (w.table && (w.piece.segment || !w.changes.patches.empty() ||
-                    !w.own_segments.empty())) {
-      w.table->RequireCurrentSchema();
-    }
-    if (w.version && *w.version != w.store->Version()) {
-      ThrowConcurrentUpdate();
-    }
-    CheckPatchedColumns(w);
+    RequireWritable(w);
     SDB_PARK_ONCE_ON_FAILURE("search_commit_validated");
     auto& table = *w.store;
     CheckChanged(w, w.changed);

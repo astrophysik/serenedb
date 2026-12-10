@@ -61,6 +61,39 @@ statement error duplicate key value violates unique constraint "akp_b_key"
 INSERT INTO akp VALUES (3003, 9)
 
 
+# A writer bound before a key column was added fails its commit for the
+# changed table, which the client retries, not for the column's NULL.
+statement ok
+CREATE TABLE akp_column (a int)
+
+
+connection writer
+statement ok
+BEGIN
+
+
+connection writer
+statement ok
+INSERT INTO akp_column VALUES (1)
+
+
+connection default
+statement ok
+ALTER TABLE akp_column ADD COLUMN id int PRIMARY KEY
+
+
+connection writer
+statement error
+COMMIT
+----
+db error: ERROR: table "akp_column" was altered by a concurrent transaction
+HINT: Retry the transaction.
+
+
+statement ok
+DROP TABLE akp_column
+
+
 # ADD PRIMARY KEY refuses a NULL in a key column, naming the column.
 statement ok
 INSERT INTO akp VALUES (NULL, 3004)

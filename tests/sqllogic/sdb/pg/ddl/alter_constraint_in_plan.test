@@ -326,6 +326,43 @@ acip_b_lt
 acip_b_pos
 
 
+# A writer bound before a column with a NOT NULL was added fails its commit for
+# the changed table, which the client retries, not for the column's NULL.
+statement ok
+CREATE TABLE acip_column (a int)
+
+
+statement ok
+INSERT INTO acip_column VALUES (1)
+
+
+connection writer
+statement ok
+BEGIN
+
+
+connection writer
+statement ok
+INSERT INTO acip_column VALUES (2)
+
+
+connection default
+statement ok
+ALTER TABLE acip_column ADD COLUMN x int NOT NULL DEFAULT 0
+
+
+connection writer
+statement error
+COMMIT
+----
+db error: ERROR: table "acip_column" was altered by a concurrent transaction
+HINT: Retry the transaction.
+
+
+statement ok
+DROP TABLE acip_column
+
+
 # Two constraints in one transaction, and a constraint dropped before the
 # commit is not checked there.
 statement ok
