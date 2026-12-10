@@ -391,3 +391,201 @@ count
 
 statement ok
 DROP TABLE acip_nn
+
+
+# Compaction merges the segments the scan checked before the ALTER commits.
+# The merged rows are not checked again, and none of the others is skipped:
+# a row committed after the scan, a row changed in place after the scan, and
+# rows that went through two merges in a row.
+statement ok
+CREATE TABLE acip_merged (a int, b int)
+
+
+statement ok
+INSERT INTO acip_merged SELECT g, g FROM generate_series(1, 1000) g
+
+
+statement ok
+INSERT INTO acip_merged SELECT g, g FROM generate_series(1001, 2000) g
+
+
+statement ok
+BEGIN
+
+
+statement ok
+ALTER TABLE acip_merged ADD CONSTRAINT acip_merged_b_pos CHECK (b > 0)
+
+
+connection writer
+statement ok
+VACUUM (COMPACT_TABLE) acip_merged
+
+
+connection writer
+query
+SELECT count(DISTINCT row_group_id) AS segments FROM pragma_storage_info('acip_merged') WHERE column_name = 'b' AND segment_type <> 'VALIDITY'
+----
+segments
+1
+
+
+connection default
+statement ok
+COMMIT
+
+
+statement ok
+DROP TABLE acip_merged
+
+
+statement ok
+CREATE TABLE acip_merged (a int, b int)
+
+
+statement ok
+INSERT INTO acip_merged SELECT g, g FROM generate_series(1, 1000) g
+
+
+statement ok
+INSERT INTO acip_merged SELECT g, g FROM generate_series(1001, 2000) g
+
+
+statement ok
+BEGIN
+
+
+statement ok
+ALTER TABLE acip_merged ADD CONSTRAINT acip_merged_b_pos CHECK (b > 0)
+
+
+connection writer
+statement ok
+INSERT INTO acip_merged VALUES (2001, -1)
+
+
+connection writer
+statement ok
+VACUUM (COMPACT_TABLE) acip_merged
+
+
+connection writer
+query
+SELECT count(DISTINCT row_group_id) AS segments FROM pragma_storage_info('acip_merged') WHERE column_name = 'b' AND segment_type <> 'VALIDITY'
+----
+segments
+1
+
+
+connection default
+statement error
+COMMIT
+----
+db error: ERROR: check constraint "acip_merged_b_pos" of relation "acip_merged" is violated by some row
+
+
+statement ok
+DROP TABLE acip_merged
+
+
+statement ok
+CREATE TABLE acip_merged (a int, b int)
+
+
+statement ok
+INSERT INTO acip_merged SELECT g, g FROM generate_series(1, 1000) g
+
+
+statement ok
+INSERT INTO acip_merged SELECT g, g FROM generate_series(1001, 2000) g
+
+
+statement ok
+BEGIN
+
+
+statement ok
+ALTER TABLE acip_merged ADD CONSTRAINT acip_merged_b_pos CHECK (b > 0)
+
+
+connection writer
+statement ok
+UPDATE acip_merged SET b = -1 WHERE a = 5
+
+
+connection writer
+statement ok
+VACUUM (COMPACT_TABLE) acip_merged
+
+
+connection writer
+query
+SELECT count(DISTINCT row_group_id) AS segments FROM pragma_storage_info('acip_merged') WHERE column_name = 'b' AND segment_type <> 'VALIDITY'
+----
+segments
+1
+
+
+connection default
+statement error
+COMMIT
+----
+db error: ERROR: check constraint "acip_merged_b_pos" of relation "acip_merged" is violated by some row
+
+
+statement ok
+DROP TABLE acip_merged
+
+
+statement ok
+CREATE TABLE acip_merged (a int, b int)
+
+
+statement ok
+INSERT INTO acip_merged SELECT g, g FROM generate_series(1, 1000) g
+
+
+statement ok
+INSERT INTO acip_merged SELECT g, g FROM generate_series(1001, 2000) g
+
+
+statement ok
+BEGIN
+
+
+statement ok
+ALTER TABLE acip_merged ADD CONSTRAINT acip_merged_b_pos CHECK (b > 0)
+
+
+connection writer
+statement ok
+VACUUM (COMPACT_TABLE) acip_merged
+
+
+connection writer
+statement ok
+INSERT INTO acip_merged VALUES (2001, -1)
+
+
+connection writer
+statement ok
+VACUUM (COMPACT_TABLE) acip_merged
+
+
+connection writer
+query
+SELECT count(DISTINCT row_group_id) AS segments FROM pragma_storage_info('acip_merged') WHERE column_name = 'b' AND segment_type <> 'VALIDITY'
+----
+segments
+1
+
+
+connection default
+statement error
+COMMIT
+----
+db error: ERROR: check constraint "acip_merged_b_pos" of relation "acip_merged" is violated by some row
+
+
+statement ok
+DROP TABLE acip_merged

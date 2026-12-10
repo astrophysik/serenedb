@@ -1142,36 +1142,90 @@ std::vector<duckdb::string_t> OwnKeys(const StoreWrites& w, irs::field_id field,
 struct ChangedSegment {
   const irs::SegmentView* segment = nullptr;
   const irs::DocumentMask* removed = nullptr;
-  std::shared_ptr<const irs::DocumentMask> patched;
+  std::shared_ptr<const irs::DocumentMask> rows;
 };
 
+using SegmentIds = irs::containers::FlatHashSet<uint64_t>;
+using MergedInto =
+  irs::containers::FlatHashMap<uint64_t, std::vector<const irs::DocMap*>>;
+using InheritedRowsOf =
+  irs::containers::NodeHashMap<uint64_t, irs::DocumentMask>;
+
+const irs::DocumentMask& InheritedRows(uint64_t id, const SegmentIds& held,
+                                       const MergedInto& merged,
+                                       InheritedRowsOf& inherited) {
+  if (const auto it = inherited.find(id); it != inherited.end()) {
+    return it->second;
+  }
+  irs::DocumentMaskBuilder rows;
+  if (const auto it = merged.find(id); it != merged.end()) {
+    for (const auto* map : it->second) {
+      if (held.contains(map->source)) {
+        rows.AddRange(map->base,
+                      static_cast<irs::doc_id_t>(map->base + map->rank_end -
+                                                 map->rank_begin));
+        continue;
+      }
+      if (const auto& from =
+            InheritedRows(map->source, held, merged, inherited);
+          !from.Empty()) {
+        irs::MapDocs(*map, from, rows);
+      }
+    }
+  }
+  return inherited.try_emplace(id, std::move(rows).Finish()).first->second;
+}
+
+// The rows a compaction or a key backfill moved out of the base's segments
+// after the check are not checked again: a merged or rebuilt segment counts as
+// changed only in the rows it did not inherit from the base, plus the rows
+// patched after the base. To discuss with the maintainers: this relies on
+// StoreVersion::moved keeping the merges while the checking transaction runs,
+// and on a merge carrying over the PatchedRows newer than the oldest snapshot.
 std::vector<ChangedSegment> ChangedRows(const StoreVersion& base,
                                         const LiveSegments& now) {
-  irs::containers::FlatHashSet<uint64_t> held;
+  SegmentIds held;
   for (const auto& segment : base.Segments()) {
     held.insert(segment.Id());
   }
-  std::vector<ChangedSegment> changed;
   const auto& state = *now.State();
+  MergedInto merged;
+  if (state.moved) {
+    for (const auto& entry : *state.moved) {
+      for (const auto& map : entry.second->maps) {
+        merged[map.target].push_back(&map);
+      }
+    }
+  }
+  InheritedRowsOf inherited;
+  std::vector<ChangedSegment> changed;
   const auto segments = state.Segments();
   for (size_t i = 0; i != segments.size(); ++i) {
     const auto& segment = segments[i];
     const auto* removed = now.Removed(segment.Id());
+    irs::DocumentMaskBuilder rows;
     if (!held.contains(segment.Id())) {
-      changed.push_back({.segment = &segment, .removed = removed});
-      continue;
+      const auto& from_base =
+        InheritedRows(segment.Id(), held, merged, inherited);
+      if (from_base.Empty()) {
+        changed.push_back({.segment = &segment, .removed = removed});
+        continue;
+      }
+      rows.AddRange(
+        irs::doc_limits::min(),
+        static_cast<irs::doc_id_t>(irs::doc_limits::min() + segment.Docs()));
+      rows.Subtract(from_base);
     }
-    irs::DocumentMaskBuilder patched;
-    for (const auto& rows : state.entries[i]->patched) {
-      if (rows.tick > base.tick) {
-        patched.Merge(*rows.Rows());
+    for (const auto& patched : state.entries[i]->patched) {
+      if (patched.tick > base.tick) {
+        rows.Merge(*patched.Rows());
       }
     }
-    if (!patched.Empty()) {
+    if (!rows.Empty()) {
       changed.push_back({.segment = &segment,
                          .removed = removed,
-                         .patched = std::make_shared<const irs::DocumentMask>(
-                           std::move(patched).Finish())});
+                         .rows = std::make_shared<const irs::DocumentMask>(
+                           std::move(rows).Finish())});
     }
   }
   return changed;
@@ -1208,7 +1262,7 @@ uint64_t Writes::CheckSince(duckdb::ClientContext& context, StoreWrites& w,
     }
     for (const auto& changed : ChangedRows(*verified.base, own ? *own : now)) {
       read += verified.row->CheckSegment(context, *changed.segment,
-                                         changed.patched.get(), changed.removed,
+                                         changed.rows.get(), changed.removed,
                                          CheckedRows::Existing);
     }
     return read;
