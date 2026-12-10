@@ -358,6 +358,54 @@ statement ok
 DROP TABLE acip
 
 
+# A later ALTER of the transaction does not check a constraint or a unique
+# index the transaction dropped either.
+statement ok
+CREATE TABLE acip_dropped (a int, b int)
+
+
+statement ok
+INSERT INTO acip_dropped SELECT g, g FROM generate_series(1, 2000) g
+
+
+statement ok
+BEGIN
+
+
+statement ok
+ALTER TABLE acip_dropped ALTER COLUMN a SET NOT NULL
+
+
+statement ok
+ALTER TABLE acip_dropped ALTER COLUMN a DROP NOT NULL
+
+
+statement ok
+CREATE UNIQUE INDEX acip_dropped_b ON acip_dropped (b)
+
+
+statement ok
+DROP INDEX acip_dropped_b
+
+
+connection writer
+statement ok
+INSERT INTO acip_dropped VALUES (NULL, 5)
+
+
+connection default
+statement ok
+ALTER TABLE acip_dropped ADD CONSTRAINT acip_dropped_b_pos CHECK (b > 0)
+
+
+statement ok
+COMMIT
+
+
+statement ok
+DROP TABLE acip_dropped
+
+
 # A NOT NULL the column already has adds nothing to check, and the ALTER still
 # runs through the plan's ALTER operator, over an empty child.
 statement ok

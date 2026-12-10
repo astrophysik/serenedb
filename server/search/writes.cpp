@@ -1316,23 +1316,25 @@ void Writes::CheckVerified(duckdb::ClientContext& context, StoreWrites& w) {
   }
   const LiveSegments now{w.store->State(), w.changes.removals};
   for (const auto& verified : w.verified) {
-    auto& oids = verified.table->catalog.Cast<catalog::BaseCatalog>().Oids();
-    const auto latest = Latest(*verified.table);
-    const auto* row =
-      std::get_if<std::shared_ptr<const RowConstraint>>(&verified.constraint);
-    const auto oid =
-      row ? (*row)->Oid() : std::get<KeySpec>(verified.constraint).key.field;
-    const auto declared = [&] {
-      if (DeclaresConstraint(oids.Find(latest, w.store->GetId()).get(), oid)) {
-        return true;
-      }
-      const auto index = oids.Find(latest, oid);
-      return index && index->type == duckdb::CatalogType::INDEX_ENTRY;
-    };
-    if (declared()) {
+    if (Declared(w, verified)) {
       CheckSince(context, w, verified, now);
     }
   }
+}
+
+bool Writes::Declared(const StoreWrites& w,
+                      const StoreWrites::Verified& verified) const {
+  auto& oids = verified.table->catalog.Cast<catalog::BaseCatalog>().Oids();
+  const auto latest = Latest(*verified.table);
+  const auto* row =
+    std::get_if<std::shared_ptr<const RowConstraint>>(&verified.constraint);
+  const auto oid =
+    row ? (*row)->Oid() : std::get<KeySpec>(verified.constraint).key.field;
+  if (DeclaresConstraint(oids.Find(latest, w.store->GetId()).get(), oid)) {
+    return true;
+  }
+  const auto index = oids.Find(latest, oid);
+  return index && index->type == duckdb::CatalogType::INDEX_ENTRY;
 }
 
 StoreWrites* Writes::Related(const Store& store, StoreWrites& w) {
@@ -1990,8 +1992,10 @@ void Writes::CatchUpVerified(duckdb::ClientContext& context,
     const LiveSegments now{store.State(), w->changes.removals};
     uint64_t read = 0;
     for (auto& verified : w->verified) {
-      read += CheckSince(context, *w, verified, now);
-      verified.base = now.State();
+      if (Declared(*w, verified)) {
+        read += CheckSince(context, *w, verified, now);
+        verified.base = now.State();
+      }
     }
     if (read < kSmallPass) {
       return;

@@ -387,6 +387,8 @@ class Writes {
                         bool commit);
   void CatchUpKeys(duckdb::ClientContext& context, StoreWrites& w);
   void CatchUpRows(duckdb::ClientContext& context, StoreWrites& w, bool commit);
+  bool Declared(const StoreWrites& w,
+                const StoreWrites::Verified& verified) const;
   uint64_t CheckSince(duckdb::ClientContext& context, StoreWrites& w,
                       const StoreWrites::Verified& verified,
                       const LiveSegments& now);
