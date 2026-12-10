@@ -179,10 +179,13 @@ duckdb::unique_ptr<duckdb::LogicalOperator> BindAlterConstraintOnSearchTable(
       table.GetColumns());
   }
   auto new_constraints = search::NewConstraintsOf(table, *info);
+  for (const auto& constraint : new_constraints.constraints) {
+    binder.BindConstraint(*constraint, table.name, table.GetColumns());
+  }
   if (info->alter_table_type == duckdb::AlterTableType::ADD_CONSTRAINT) {
     auto& constraint = *info->Cast<duckdb::AddConstraintInfo>().constraint;
     if (constraint.type == duckdb::ConstraintType::CHECK) {
-      search::AssignCheckName(table, constraint);
+      search::NameCheckConstraint(table, constraint);
       new_constraints.constraints.front()->constraint_name =
         constraint.constraint_name;
     }

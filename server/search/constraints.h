@@ -175,8 +175,8 @@ NewConstraints NewConstraintsOf(const duckdb::TableCatalogEntry& table,
                                 const duckdb::AlterTableInfo& info);
 duckdb::unique_ptr<duckdb::ParsedExpression> Violation(
   const duckdb::TableCatalogEntry& table, const duckdb::Constraint& constraint);
-void AssignCheckName(const duckdb::TableCatalogEntry& table,
-                     duckdb::Constraint& constraint);
+void NameCheckConstraint(const duckdb::TableCatalogEntry& table,
+                         duckdb::Constraint& constraint);
 
 enum class CheckedRows : uint8_t {
   Existing,

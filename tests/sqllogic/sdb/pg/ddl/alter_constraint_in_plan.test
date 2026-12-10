@@ -37,6 +37,26 @@ ALTER TABLE acip ADD CHECK (b < 4000)
 db error: ERROR: check constraint "acip_b_check" of relation "acip" is violated by some row
 
 
+# A CHECK is bound as a check constraint and its name refused when taken
+# before any row is read.
+statement error
+ALTER TABLE acip ADD CONSTRAINT acip_agg CHECK (sum(a) > 0)
+----
+db error: ERROR: aggregate functions are not allowed in check constraints
+
+
+statement error
+ALTER TABLE acip ADD CONSTRAINT acip_win CHECK (row_number() OVER () > 0)
+----
+db error: ERROR: window functions are not allowed in check constraints
+
+
+statement error
+ALTER TABLE acip ADD CONSTRAINT acip_b_pos CHECK (b < 4000)
+----
+db error: ERROR: constraint "acip_b_pos" for relation "acip" already exists
+
+
 # The transaction's own uncommitted row is checked.
 statement ok
 BEGIN
@@ -317,6 +337,13 @@ COMMIT
 
 
 query
+SELECT a, b FROM acip WHERE a = 8002
+----
+a	b
+8002	7002
+
+
+query
 SELECT conname FROM pg_constraint WHERE conrelid = 'acip'::regclass AND contype = 'c' ORDER BY conname
 ----
 conname
@@ -389,6 +416,32 @@ INSERT INTO acip VALUES (9000, 7450)
 connection default
 statement ok
 COMMIT
+
+
+# A row violating the first of two constraints of one transaction fails its
+# commit as well.
+statement ok
+BEGIN
+
+
+statement ok
+ALTER TABLE acip ADD CONSTRAINT acip_a_ne CHECK (a <> 9001)
+
+
+statement ok
+ALTER TABLE acip ADD CONSTRAINT acip_b_ne CHECK (b <> 9999)
+
+
+connection writer
+statement ok
+INSERT INTO acip VALUES (9001, 7451)
+
+
+connection default
+statement error
+COMMIT
+----
+db error: ERROR: check constraint "acip_a_ne" of relation "acip" is violated by some row
 
 
 statement ok
@@ -476,6 +529,60 @@ count
 
 statement ok
 DROP TABLE acip_nn
+
+
+# EXPLAIN shows the ALTER's scan and its filter, a filter no row can pass
+# folds into EMPTY_RESULT, and EXPLAIN adds no constraint.
+statement ok
+CREATE TABLE acip_explain (a int, b int)
+
+
+statement ok
+INSERT INTO acip_explain SELECT g, g FROM generate_series(1, 3000) g
+
+
+query
+EXPLAIN ALTER TABLE acip_explain ADD CONSTRAINT acip_explain_b_mod CHECK (b % 7 <> 3)
+----
+QUERY PLAN
+╭─ ALTER ────────────────────╮
+╰──────────────┬─────────────╯
+╭─ IRESEARCH_SCAN ───────────╮
+│ Table: acip_explain        │
+│ Column Filter: (b % 7) = 3 │
+│ ~1 row                     │
+╰────────────────────────────╯
+
+
+query
+EXPLAIN ALTER TABLE acip_explain ADD CONSTRAINT acip_explain_b_pos CHECK (b > 0)
+----
+QUERY PLAN
+╭─ ALTER ────────╮
+╰────────┬───────╯
+╭─ EMPTY_RESULT ─╮
+╰────────────────╯
+
+
+query
+EXPLAIN ALTER TABLE acip_explain ALTER COLUMN b SET NOT NULL
+----
+QUERY PLAN
+╭─ ALTER ────────╮
+╰────────┬───────╯
+╭─ EMPTY_RESULT ─╮
+╰────────────────╯
+
+
+query
+SELECT count(*) FROM pg_constraint WHERE conrelid = 'acip_explain'::regclass AND contype IN ('c', 'n')
+----
+count
+0
+
+
+statement ok
+DROP TABLE acip_explain
 
 
 # Compaction merges the segments the scan checked before the ALTER commits.

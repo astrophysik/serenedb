@@ -87,6 +87,16 @@ COMMIT
 
 
 connection s2
+query
+SELECT a, b FROM cci ORDER BY a
+----
+a	b
+1	1
+2	2
+3	3
+
+
+connection s2
 statement error
 INSERT INTO cci VALUES (-1, 4)
 ----

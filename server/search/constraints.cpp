@@ -470,11 +470,8 @@ duckdb::unique_ptr<duckdb::ParsedExpression> Violation(
     constraint.Cast<duckdb::CheckConstraint>().expression->Copy());
 }
 
-void AssignCheckName(const duckdb::TableCatalogEntry& table,
-                     duckdb::Constraint& constraint) {
-  if (!constraint.constraint_name.empty()) {
-    return;
-  }
+void NameCheckConstraint(const duckdb::TableCatalogEntry& table,
+                         duckdb::Constraint& constraint) {
   auto definition =
     duckdb::unique_ptr_cast<duckdb::CreateInfo, duckdb::CreateTableInfo>(
       table.GetInfo());
