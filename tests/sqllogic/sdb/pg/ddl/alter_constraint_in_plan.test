@@ -270,7 +270,7 @@ connection writer
 statement error
 COMMIT
 ----
-db error: ERROR: new row for relation "acip" violates check constraint "acip_b_lt"
+db error: ERROR: CHECK constraint failed on table "acip" with expression CHECK((b < 8000))
 
 
 connection writer
@@ -292,7 +292,7 @@ connection writer
 statement error
 COMMIT
 ----
-db error: ERROR: null value in column "b" of relation "acip" violates not-null constraint
+db error: ERROR: NOT NULL constraint failed: acip.b
 
 
 # The same writer with valid rows commits.

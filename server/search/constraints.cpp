@@ -374,12 +374,13 @@ void ThrowStillReferenced(duckdb::ClientContext& context,
 }
 
 RowConstraint::RowConstraint(const duckdb::TableCatalogEntry& table,
-                             const duckdb::BoundConstraint& bound,
+                             duckdb::unique_ptr<duckdb::BoundConstraint> bound,
                              duckdb::idx_t oid)
-  : _type{bound.type},
+  : _table{table},
+    _bound{std::move(bound)},
+    _type{_bound->type},
     _oid{oid},
-    _types{table.GetTypes()},
-    _table{table.name.GetIdentifierName()} {
+    _types{table.GetTypes()} {
   const auto& columns = table.GetColumns();
   const auto read = [&](duckdb::PhysicalIndex index) {
     _columns.push_back(irs::ColumnstoreProjection{
@@ -387,14 +388,13 @@ RowConstraint::RowConstraint(const duckdb::TableCatalogEntry& table,
       .column_id = connector::TableColumnId(columns.GetColumn(index))});
   };
   if (_type == duckdb::ConstraintType::NOT_NULL) {
-    const auto index = bound.Cast<duckdb::BoundNotNullConstraint>().index;
+    const auto index = _bound->Cast<duckdb::BoundNotNullConstraint>().index;
     _column = index.index;
     _name = columns.GetColumn(index).Name().GetIdentifierName();
     read(index);
     return;
   }
-  const auto& check = bound.Cast<duckdb::BoundCheckConstraint>();
-  _check = check.expression->Copy();
+  const auto& check = _bound->Cast<duckdb::BoundCheckConstraint>();
   _name = check.source.constraint_name;
   absl::c_for_each(check.bound_columns, read);
 }
@@ -405,43 +405,38 @@ bool RowConstraint::Reads(irs::field_id column) const noexcept {
   });
 }
 
-void RowConstraint::ThrowViolation(CheckedRows checked) const {
+void RowConstraint::ThrowViolation() const {
+  const auto& table = _table.name.GetIdentifierName();
   if (_type == duckdb::ConstraintType::NOT_NULL) {
-    if (checked == CheckedRows::Existing) {
-      THROW_SQL_ERROR(ERR_CODE(ERRCODE_NOT_NULL_VIOLATION),
-                      ERR_MSG("column \"", _name, "\" of relation \"", _table,
-                              "\" contains null values"));
-    }
-    THROW_SQL_ERROR(
-      ERR_CODE(ERRCODE_NOT_NULL_VIOLATION),
-      ERR_MSG("null value in column \"", _name, "\" of relation \"", _table,
-              "\" violates not-null constraint"));
-  }
-  if (checked == CheckedRows::Existing) {
-    THROW_SQL_ERROR(ERR_CODE(ERRCODE_CHECK_VIOLATION),
-                    ERR_MSG("check constraint \"", _name, "\" of relation \"",
-                            _table, "\" is violated by some row"));
+    THROW_SQL_ERROR(ERR_CODE(ERRCODE_NOT_NULL_VIOLATION),
+                    ERR_MSG("column \"", _name, "\" of relation \"", table,
+                            "\" contains null values"));
   }
   THROW_SQL_ERROR(ERR_CODE(ERRCODE_CHECK_VIOLATION),
-                  ERR_MSG("new row for relation \"", _table,
-                          "\" violates check constraint \"", _name, "\""));
+                  ERR_MSG("check constraint \"", _name, "\" of relation \"",
+                          table, "\" is violated by some row"));
 }
 
 void RowConstraint::CheckRows(duckdb::ClientContext& context,
                               duckdb::DataChunk& rows,
                               CheckedRows checked) const {
+  if (checked == CheckedRows::New) {
+    duckdb::DataTable::VerifyRowConstraint(context, _table, *_bound, rows);
+    return;
+  }
   if (_type == duckdb::ConstraintType::NOT_NULL) {
     if (duckdb::VectorOperations::HasNull(rows.data[_column])) {
-      ThrowViolation(checked);
+      ThrowViolation();
     }
     return;
   }
-  duckdb::ExpressionExecutor executor{context, *_check};
+  duckdb::ExpressionExecutor executor{
+    context, *_bound->Cast<duckdb::BoundCheckConstraint>().expression};
   duckdb::Vector result{duckdb::LogicalType::INTEGER};
   executor.ExecuteExpression(rows, result);
   for (const auto entry : result.Values<int32_t>()) {
     if (entry.IsValid() && entry.GetValue() == 0) {
-      ThrowViolation(checked);
+      ThrowViolation();
     }
   }
 }
@@ -509,7 +504,7 @@ std::vector<std::shared_ptr<const RowConstraint>> BindRowConstraints(
         constraint->type == duckdb::ConstraintType::NOT_NULL) {
       bound.push_back(std::make_shared<const RowConstraint>(
         table,
-        *binder->BindConstraint(*constraint, table.name, table.GetColumns()),
+        binder->BindConstraint(*constraint, table.name, table.GetColumns()),
         constraint->oid));
     }
   }
@@ -524,21 +519,6 @@ void CheckStoredRows(duckdb::ClientContext& context,
     constraint.CheckSegment(context, segment, nullptr, nullptr,
                             CheckedRows::Existing);
   }
-}
-
-void CheckNewRows(
-  duckdb::ClientContext& context, const duckdb::TableCatalogEntry& table,
-  const duckdb::vector<duckdb::unique_ptr<duckdb::BoundConstraint>>&
-    constraints,
-  duckdb::DataChunk& rows) {
-  duckdb::DataTable::VerifyRowConstraints(context, table, constraints, rows);
-}
-
-void CheckNewRows(duckdb::ClientContext& context,
-                  const duckdb::TableCatalogEntry& table,
-                  const duckdb::BoundConstraint& constraint,
-                  duckdb::DataChunk& rows) {
-  duckdb::DataTable::VerifyRowConstraint(context, table, constraint, rows);
 }
 
 }  // namespace sdb::search

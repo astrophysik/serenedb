@@ -164,7 +164,8 @@ enum class CheckedRows : uint8_t {
 class RowConstraint {
  public:
   RowConstraint(const duckdb::TableCatalogEntry& table,
-                const duckdb::BoundConstraint& bound, duckdb::idx_t oid = 0);
+                duckdb::unique_ptr<duckdb::BoundConstraint> bound,
+                duckdb::idx_t oid = 0);
 
   duckdb::ConstraintType Type() const noexcept { return _type; }
   duckdb::idx_t Oid() const noexcept { return _oid; }
@@ -180,16 +181,16 @@ class RowConstraint {
                         const irs::DocumentMask* docs,
                         const irs::DocumentMask* removed,
                         CheckedRows checked) const;
-  [[noreturn]] void ThrowViolation(CheckedRows checked) const;
+  [[noreturn]] void ThrowViolation() const;
 
  private:
+  const duckdb::TableCatalogEntry& _table;
+  duckdb::unique_ptr<duckdb::BoundConstraint> _bound;
   duckdb::ConstraintType _type;
   duckdb::idx_t _oid;
-  std::shared_ptr<const duckdb::Expression> _check;
   duckdb::idx_t _column = 0;
   std::vector<irs::ColumnstoreProjection> _columns;
   duckdb::vector<duckdb::LogicalType> _types;
-  std::string _table;
   std::string _name;
 };
 
@@ -199,15 +200,5 @@ std::vector<std::shared_ptr<const RowConstraint>> BindRowConstraints(
 void CheckStoredRows(duckdb::ClientContext& context,
                      const StoreVersion& version,
                      const RowConstraint& constraint);
-
-void CheckNewRows(
-  duckdb::ClientContext& context, const duckdb::TableCatalogEntry& table,
-  const duckdb::vector<duckdb::unique_ptr<duckdb::BoundConstraint>>&
-    constraints,
-  duckdb::DataChunk& rows);
-void CheckNewRows(duckdb::ClientContext& context,
-                  const duckdb::TableCatalogEntry& table,
-                  const duckdb::BoundConstraint& constraint,
-                  duckdb::DataChunk& rows);
 
 }  // namespace sdb::search

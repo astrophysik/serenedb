@@ -298,7 +298,7 @@ connection s1
 statement error
 COMMIT;
 ----
-db error: ERROR: null value in column "b" of relation "sc_race" violates not-null constraint
+db error: ERROR: NOT NULL constraint failed: sc_race.b
 
 
 connection s2

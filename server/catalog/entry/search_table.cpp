@@ -814,7 +814,7 @@ void SearchTableEntry::InternalAppend(
     duckdb::Binder::CreateBinder(context)->BindConstraints(*this);
   connector::SearchSinkRows rows;
   for (auto& chunk : collection.Chunks()) {
-    search::CheckNewRows(context, *this, constraints, chunk);
+    duckdb::DataTable::VerifyRowConstraints(context, *this, constraints, chunk);
     rows.Append(context, target, chunk);
   }
   auto& writes = transaction.SearchTxn();
@@ -1554,9 +1554,9 @@ duckdb::unique_ptr<duckdb::CatalogEntry> SearchTableEntry::AlterColumnType(
       if (HasNotNull(GetConstraints(), changed)) {
         search::CheckStoredRows(
           context, altered.RowsWithOwn(context).Version(),
-          search::RowConstraint{altered,
-                                duckdb::BoundNotNullConstraint{
-                                  _columns.LogicalToPhysical(changed)}});
+          search::RowConstraint{
+            altered, duckdb::make_uniq<duckdb::BoundNotNullConstraint>(
+                       _columns.LogicalToPhysical(changed))});
       }
       altered.ReplaceStoreColumnsAtCommit(context);
     });

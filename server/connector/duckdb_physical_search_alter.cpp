@@ -215,7 +215,7 @@ class AlterGlobalState final : public duckdb::GlobalSinkState {
     for (const auto& constraint : new_constraints.constraints) {
       _constraints.push_back(std::make_shared<const search::RowConstraint>(
         table,
-        *binder->BindConstraint(*constraint, table.name, table.GetColumns())));
+        binder->BindConstraint(*constraint, table.name, table.GetColumns())));
     }
     if (!_has_key_constraint && !_constraints.empty()) {
       _floor = _store->ArmCompactionFloor(context);
@@ -225,11 +225,11 @@ class AlterGlobalState final : public duckdb::GlobalSinkState {
   [[noreturn]] void Violation(duckdb::DataChunk& violating) {
     _floor = {};
     if (_constraints.size() == 1) {
-      _constraints.front()->ThrowViolation(search::CheckedRows::Existing);
+      _constraints.front()->ThrowViolation();
     }
     for (size_t i = 0; i != _constraints.size(); ++i) {
       if (duckdb::VectorOperations::HasNull(violating.data[i])) {
-        _constraints[i]->ThrowViolation(search::CheckedRows::Existing);
+        _constraints[i]->ThrowViolation();
       }
     }
     SDB_UNREACHABLE();
