@@ -2006,6 +2006,9 @@ void Writes::CatchUpVerified(duckdb::ClientContext& context,
   if (!w) {
     return;
   }
+  // Operators call into StoreWrites from the threads of a running statement,
+  // so every entry point they use takes the mutex, this one too, though only
+  // a Finalize calls it. The commit path runs alone and does not.
   absl::MutexLock lock{&w->mutex};
   for (size_t pass = 0; pass != kPasses && !w->verified.empty(); ++pass) {
     const LiveSegments now{store.State(), w->changes.removals};
