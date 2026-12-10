@@ -44,6 +44,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "catalog/entry/inverted_index.h"
@@ -110,9 +111,7 @@ struct StoreWrites {
   std::optional<LiveSegments> checked;
   bool merge_inserted = false;
   struct Verified {
-    std::optional<KeySpec> key;
-    std::shared_ptr<const RowConstraint> row;
-    duckdb::Catalog* catalog = nullptr;
+    std::variant<KeySpec, std::shared_ptr<const RowConstraint>> constraint;
     const catalog::SearchTableEntry* table = nullptr;
     std::shared_ptr<const StoreVersion> base;
   };
@@ -331,8 +330,8 @@ class Writes {
                         const KeySpec& spec);
 
   void VerifyUniqueKey(duckdb::ClientContext& context,
-                       const std::shared_ptr<Store>& store, const KeySpec& spec,
-                       duckdb::Catalog& catalog);
+                       const catalog::SearchTableEntry& table,
+                       const KeySpec& spec);
 
   void VerifyRows(const catalog::SearchTableEntry& table,
                   std::shared_ptr<const RowConstraint> row);

@@ -1241,7 +1241,8 @@ uint64_t Writes::CheckSince(duckdb::ClientContext& context, StoreWrites& w,
     return 0;
   }
   uint64_t read = 0;
-  if (verified.row) {
+  if (const auto* row = std::get_if<std::shared_ptr<const RowConstraint>>(
+        &verified.constraint)) {
     std::optional<LiveSegments> own;
     if (!w.changes.patches.empty()) {
       std::vector<std::shared_ptr<const irs::DocRemoval>> skipped{
@@ -1255,13 +1256,13 @@ uint64_t Writes::CheckSince(duckdb::ClientContext& context, StoreWrites& w,
       own.emplace(now.State(), skipped);
     }
     for (const auto& changed : ChangedRows(*verified.base, own ? *own : now)) {
-      read += verified.row->CheckSegment(context, *changed.segment,
-                                         changed.rows.get(), changed.removed,
-                                         CheckedRows::Existing);
+      read +=
+        (*row)->CheckSegment(context, *changed.segment, changed.rows.get(),
+                             changed.removed, CheckedRows::Existing);
     }
     return read;
   }
-  const auto& spec = *verified.key;
+  const auto& spec = std::get<KeySpec>(verified.constraint);
   const LiveSegments seen{verified.base, {}};
   const auto added = [&](uint64_t id) { return !seen.Find(id); };
   std::vector<KeyProbe::Segment> segments;
@@ -1315,10 +1316,12 @@ void Writes::CheckVerified(duckdb::ClientContext& context, StoreWrites& w) {
   }
   const LiveSegments now{w.store->State(), w.changes.removals};
   for (const auto& verified : w.verified) {
-    auto& oids = verified.catalog->Cast<catalog::BaseCatalog>().Oids();
-    const auto latest = Latest(*verified.catalog);
+    auto& oids = verified.table->catalog.Cast<catalog::BaseCatalog>().Oids();
+    const auto latest = Latest(*verified.table);
+    const auto* row =
+      std::get_if<std::shared_ptr<const RowConstraint>>(&verified.constraint);
     const auto oid =
-      verified.row ? verified.row->Oid() : verified.key->key.field;
+      row ? (*row)->Oid() : std::get<KeySpec>(verified.constraint).key.field;
     const auto declared = [&] {
       if (DeclaresConstraint(oids.Find(latest, w.store->GetId()).get(), oid)) {
         return true;
@@ -1936,15 +1939,14 @@ void Writes::VerifyReferences(duckdb::ClientContext& context,
   }
   auto& w = EnsureStoreWrites(table.Storage());
   absl::MutexLock lock{&w.mutex};
-  w.verified.push_back({.key = spec,
-                        .catalog = &table.catalog,
-                        .table = &table,
-                        .base = std::move(checked)});
+  w.verified.push_back(
+    {.constraint = spec, .table = &table, .base = std::move(checked)});
 }
 
 void Writes::VerifyUniqueKey(duckdb::ClientContext& context,
-                             const std::shared_ptr<Store>& store,
-                             const KeySpec& spec, duckdb::Catalog& catalog) {
+                             const catalog::SearchTableEntry& table,
+                             const KeySpec& spec) {
+  const auto& store = table.Storage();
   auto read = LatestView(context, *store);
   std::vector<KeyProbe::Segment> segments;
   for (const auto& segment : read.Version().Segments()) {
@@ -1960,7 +1962,7 @@ void Writes::VerifyUniqueKey(duckdb::ClientContext& context,
   auto& w = EnsureStoreWrites(store);
   absl::MutexLock lock{&w.mutex};
   w.verified.push_back(
-    {.key = spec, .catalog = &catalog, .base = std::move(read.state)});
+    {.constraint = spec, .table = &table, .base = std::move(read.state)});
 }
 
 // todo change naming
@@ -1971,9 +1973,8 @@ void Writes::VerifyRows(const catalog::SearchTableEntry& table,
   if (w.rows_checked) {
     w.rows_checked->push_back(row->Oid());
   }
-  w.verified.push_back({.row = std::move(row),
-                        .catalog = &table.catalog,
-                        .base = SnapshotState(w)});
+  w.verified.push_back(
+    {.constraint = std::move(row), .table = &table, .base = SnapshotState(w)});
 }
 
 void Writes::CatchUpVerified(duckdb::ClientContext& context,

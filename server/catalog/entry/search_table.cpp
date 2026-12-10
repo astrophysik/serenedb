@@ -1661,9 +1661,7 @@ void SearchTableEntry::VerifyKey(duckdb::ClientContext& context,
       .VerifyReferences(context, *this, spec);
     return;
   }
-  SessionOf(context, catalog)
-    .SearchTxn()
-    .VerifyUniqueKey(context, _storage, spec, catalog);
+  SessionOf(context, catalog).SearchTxn().VerifyUniqueKey(context, *this, spec);
 }
 
 void SearchTableEntry::ReplaceStoreColumnsAtCommit(

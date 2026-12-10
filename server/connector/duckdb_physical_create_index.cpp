@@ -535,8 +535,7 @@ duckdb::SinkFinalizeType SereneDBPhysicalCreateIndex::Finalize(
     const auto& table = _relation.Cast<catalog::SearchTableEntry>();
     if (gstate.unique_key) {
       auto& writes = ConnectionContext::Get(context).Transaction().SearchTxn();
-      writes.VerifyUniqueKey(context, table.Storage(), *gstate.unique_key,
-                             table.catalog);
+      writes.VerifyUniqueKey(context, table, *gstate.unique_key);
       writes.CatchUpVerified(context, *table.Storage());
     }
     table.AdoptAsWritten(context);
