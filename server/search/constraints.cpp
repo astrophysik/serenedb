@@ -27,8 +27,13 @@
 #include <duckdb/common/allocator.hpp>
 #include <duckdb/common/vector_operations/vector_operations.hpp>
 #include <duckdb/execution/expression_executor.hpp>
+#include <duckdb/parser/constraints/check_constraint.hpp>
 #include <duckdb/parser/constraints/foreign_key_constraint.hpp>
+#include <duckdb/parser/constraints/not_null_constraint.hpp>
 #include <duckdb/parser/constraints/unique_constraint.hpp>
+#include <duckdb/parser/expression/columnref_expression.hpp>
+#include <duckdb/parser/expression/operator_expression.hpp>
+#include <duckdb/parser/parsed_data/create_table_info.hpp>
 #include <duckdb/planner/binder.hpp>
 #include <duckdb/planner/constraints/bound_check_constraint.hpp>
 #include <duckdb/planner/constraints/bound_not_null_constraint.hpp>
@@ -373,6 +378,111 @@ void ThrowStillReferenced(duckdb::ClientContext& context,
       " is still referenced from table \"", child, "\"."));
 }
 
+bool IsRowConstraint(const duckdb::Constraint& constraint) noexcept {
+  return constraint.type == duckdb::ConstraintType::CHECK ||
+         constraint.type == duckdb::ConstraintType::NOT_NULL;
+}
+
+std::vector<duckdb::idx_t> RowConstraintOids(
+  const duckdb::TableCatalogEntry& table) {
+  std::vector<duckdb::idx_t> oids;
+  for (const auto& constraint : table.GetConstraints()) {
+    if (IsRowConstraint(*constraint)) {
+      oids.push_back(constraint->oid);
+    }
+  }
+  return oids;
+}
+
+bool IsNotNullOn(const duckdb::Constraint& constraint,
+                 duckdb::LogicalIndex column) noexcept {
+  return constraint.type == duckdb::ConstraintType::NOT_NULL &&
+         constraint.Cast<duckdb::NotNullConstraint>().index == column;
+}
+
+bool HasNotNull(std::span<const duckdb::unique_ptr<duckdb::Constraint>> all,
+                duckdb::LogicalIndex column) noexcept {
+  return absl::c_any_of(all, [&](const auto& constraint) {
+    return IsNotNullOn(*constraint, column);
+  });
+}
+
+NewConstraints NewConstraintsOf(const duckdb::TableCatalogEntry& table,
+                                const duckdb::AlterTableInfo& info) {
+  NewConstraints added;
+  const auto not_null = [&](duckdb::LogicalIndex column) {
+    if (!HasNotNull(table.GetConstraints(), column)) {
+      added.constraints.push_back(
+        duckdb::make_uniq<duckdb::NotNullConstraint>(column));
+    }
+  };
+  if (info.alter_table_type == duckdb::AlterTableType::SET_NOT_NULL) {
+    const auto& path = info.Cast<duckdb::SetNotNullInfo>().column_path;
+    if (path.size() == 1 && table.ColumnExists(path[0]) &&
+        !table.GetColumn(path[0]).Generated()) {
+      not_null(table.GetColumn(path[0]).Logical());
+    }
+    return added;
+  }
+  if (info.alter_table_type != duckdb::AlterTableType::ADD_CONSTRAINT) {
+    return added;
+  }
+  const auto& constraint = *info.Cast<duckdb::AddConstraintInfo>().constraint;
+  switch (constraint.type) {
+    case duckdb::ConstraintType::CHECK:
+      added.constraints.push_back(constraint.Copy());
+      break;
+    case duckdb::ConstraintType::UNIQUE: {
+      const auto& unique = constraint.Cast<duckdb::UniqueConstraint>();
+      if (unique.IsPrimaryKey()) {
+        if (table.GetPrimaryKey()) {
+          break;
+        }
+        for (const auto column : unique.GetLogicalIndexes(table.GetColumns())) {
+          not_null(column);
+        }
+      }
+      added.has_key_constraint = true;
+      break;
+    }
+    case duckdb::ConstraintType::FOREIGN_KEY:
+      added.has_key_constraint = constraint.Cast<duckdb::ForeignKeyConstraint>()
+                                   .info.IsAppendConstraint();
+      break;
+    default:
+      break;
+  }
+  return added;
+}
+
+duckdb::unique_ptr<duckdb::ParsedExpression> Violation(
+  const duckdb::TableCatalogEntry& table,
+  const duckdb::Constraint& constraint) {
+  if (constraint.type == duckdb::ConstraintType::NOT_NULL) {
+    const auto& column = table.GetColumns().GetColumn(
+      constraint.Cast<duckdb::NotNullConstraint>().index);
+    return duckdb::make_uniq<duckdb::OperatorExpression>(
+      duckdb::ExpressionType::OPERATOR_IS_NULL,
+      duckdb::make_uniq<duckdb::ColumnRefExpression>(column.Name()));
+  }
+  return duckdb::make_uniq<duckdb::OperatorExpression>(
+    duckdb::ExpressionType::OPERATOR_NOT,
+    constraint.Cast<duckdb::CheckConstraint>().expression->Copy());
+}
+
+void AssignCheckName(const duckdb::TableCatalogEntry& table,
+                     duckdb::Constraint& constraint) {
+  if (!constraint.constraint_name.empty()) {
+    return;
+  }
+  auto definition =
+    duckdb::unique_ptr_cast<duckdb::CreateInfo, duckdb::CreateTableInfo>(
+      table.GetInfo());
+  definition->constraints.push_back(constraint.Copy());
+  definition->NameConstraints();
+  constraint.constraint_name = definition->constraints.back()->constraint_name;
+}
+
 RowConstraint::RowConstraint(const duckdb::TableCatalogEntry& table,
                              duckdb::unique_ptr<duckdb::BoundConstraint> bound,
                              duckdb::idx_t oid)
@@ -500,8 +610,7 @@ std::vector<std::shared_ptr<const RowConstraint>> BindRowConstraints(
     duckdb::Binder::CreateTableBinder(context, table.ParentSchema(context));
   std::vector<std::shared_ptr<const RowConstraint>> bound;
   for (const auto& constraint : table.GetConstraints()) {
-    if (constraint->type == duckdb::ConstraintType::CHECK ||
-        constraint->type == duckdb::ConstraintType::NOT_NULL) {
+    if (IsRowConstraint(*constraint)) {
       bound.push_back(std::make_shared<const RowConstraint>(
         table,
         binder->BindConstraint(*constraint, table.name, table.GetColumns()),

@@ -492,13 +492,7 @@ void Writes::Adopt(StoreWrites& w, const catalog::SearchTableEntry& table) {
   AddKeys(w, table);
   w.table = &table;
   w.owner = &table;
-  std::vector<duckdb::idx_t> declared;
-  for (const auto& constraint : table.GetConstraints()) {
-    if (constraint->type == duckdb::ConstraintType::CHECK ||
-        constraint->type == duckdb::ConstraintType::NOT_NULL) {
-      declared.push_back(constraint->oid);
-    }
-  }
+  auto declared = RowConstraintOids(table);
   if (w.rows_checked && HasOwnRows(w)) {
     std::erase_if(declared, [&](duckdb::idx_t oid) {
       return !absl::c_linear_search(*w.rows_checked, oid);
@@ -2021,9 +2015,7 @@ void Writes::CatchUpRows(duckdb::ClientContext& context, StoreWrites& w,
     return absl::c_linear_search(*w.rows_checked, oid);
   };
   if (absl::c_all_of(latest.GetConstraints(), [&](const auto& constraint) {
-        return (constraint->type != duckdb::ConstraintType::CHECK &&
-                constraint->type != duckdb::ConstraintType::NOT_NULL) ||
-               checked(constraint->oid);
+        return !IsRowConstraint(*constraint) || checked(constraint->oid);
       })) {
     return;
   }

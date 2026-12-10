@@ -26,6 +26,8 @@
 #include <duckdb/common/types.hpp>
 #include <duckdb/common/types/data_chunk.hpp>
 #include <duckdb/parser/constraint.hpp>
+#include <duckdb/parser/parsed_data/alter_table_info.hpp>
+#include <duckdb/parser/parsed_expression.hpp>
 #include <duckdb/planner/bound_constraint.hpp>
 #include <duckdb/planner/expression.hpp>
 #include <iresearch/index/column_extract.hpp>
@@ -155,6 +157,26 @@ std::optional<KeySpec> IndexKeySpec(const catalog::SearchTableEntry& table,
                                        const KeySpec& unique,
                                        const ReferencingKey& referencing,
                                        std::string_view key);
+
+bool IsRowConstraint(const duckdb::Constraint& constraint) noexcept;
+std::vector<duckdb::idx_t> RowConstraintOids(
+  const duckdb::TableCatalogEntry& table);
+bool IsNotNullOn(const duckdb::Constraint& constraint,
+                 duckdb::LogicalIndex column) noexcept;
+bool HasNotNull(std::span<const duckdb::unique_ptr<duckdb::Constraint>> all,
+                duckdb::LogicalIndex column) noexcept;
+
+struct NewConstraints {
+  std::vector<duckdb::unique_ptr<duckdb::Constraint>> constraints;
+  bool has_key_constraint = false;
+};
+
+NewConstraints NewConstraintsOf(const duckdb::TableCatalogEntry& table,
+                                const duckdb::AlterTableInfo& info);
+duckdb::unique_ptr<duckdb::ParsedExpression> Violation(
+  const duckdb::TableCatalogEntry& table, const duckdb::Constraint& constraint);
+void AssignCheckName(const duckdb::TableCatalogEntry& table,
+                     duckdb::Constraint& constraint);
 
 enum class CheckedRows : uint8_t {
   Existing,
