@@ -2047,7 +2047,13 @@ void Writes::CatchUpRows(duckdb::ClientContext& context, StoreWrites& w,
   SDB_ASSERT(w.checked_constraints_entry);
   const auto checked_oids = RowConstraintOids(*w.checked_constraints_entry);
   const auto checked = [&](duckdb::idx_t oid) {
-    return absl::c_linear_search(checked_oids, oid);
+    return absl::c_linear_search(checked_oids, oid) ||
+           absl::c_any_of(w.pending_constraint_checks, [&](const auto& check) {
+             const auto* row =
+               std::get_if<std::shared_ptr<const RowConstraint>>(
+                 &check.constraint);
+             return row && (*row)->Oid() == oid;
+           });
   };
   if (absl::c_all_of(latest.GetConstraints(), [&](const auto& constraint) {
         return !IsRowConstraint(*constraint) || checked(constraint->oid);
