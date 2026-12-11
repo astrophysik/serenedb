@@ -51,20 +51,10 @@
 
 namespace sdb::search {
 
-// An index or a key of the store with `config` reads `column`, so an in-place
-// patch of it would leave them stale.
-bool IndexesColumn(const catalog::InvertedIndexConfig& config,
-                   irs::field_id column) noexcept;
-
 bool IsRowConstraint(const duckdb::Constraint& constraint) noexcept;
 
 std::vector<duckdb::idx_t> RowConstraintOids(
   const duckdb::TableCatalogEntry& table);
-
-bool IsNotNullOn(const duckdb::Constraint& constraint,
-                 duckdb::LogicalIndex column) noexcept;
-bool HasNotNull(std::span<const duckdb::unique_ptr<duckdb::Constraint>> all,
-                duckdb::LogicalIndex column) noexcept;
 
 struct AddedConstraints {
   std::vector<duckdb::unique_ptr<duckdb::Constraint>> row_constraints;
@@ -77,7 +67,7 @@ AddedConstraints ConstraintsAddedBy(const duckdb::TableCatalogEntry& table,
 duckdb::unique_ptr<duckdb::ParsedExpression> ConstraintViolationPredicate(
   duckdb::Binder& binder, const duckdb::TableCatalogEntry& table,
   const duckdb::Constraint& constraint);
-  
+
 void NameCheckConstraint(const duckdb::TableCatalogEntry& table,
                          duckdb::Constraint& constraint);
 

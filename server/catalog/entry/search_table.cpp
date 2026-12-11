@@ -659,7 +659,12 @@ bool SearchTableEntry::PatchesColumns(
     const auto& column = list.GetColumn(index);
     const auto field = connector::TableColumnId(column);
     return irs::ColumnPatch::Patchable(column.Type()) &&
-           !(config && search::IndexesColumn(*config, field)) &&
+           !(config && (config->ReadsColumn(field) ||
+                        absl::c_any_of(config->constraint_keys,
+                                       [&](const ConstraintKey& key) {
+                                         return absl::c_linear_search(
+                                           key.columns, field);
+                                       }))) &&
            absl::c_none_of(KeySpecs(), [&](const search::KeySpec& spec) {
              return absl::c_contains(spec.key.columns, field);
            });
@@ -885,6 +890,18 @@ bool IsNullConstant(duckdb::ClientContext& context,
          value.IsNull();
 }
 
+bool IsNotNullOn(const duckdb::Constraint& constraint,
+                 duckdb::LogicalIndex column) {
+  return constraint.type == duckdb::ConstraintType::NOT_NULL &&
+         constraint.Cast<duckdb::NotNullConstraint>().index == column;
+}
+
+bool HasNotNull(const Constraints& constraints, duckdb::LogicalIndex column) {
+  return absl::c_any_of(constraints, [&](const auto& constraint) {
+    return IsNotNullOn(*constraint, column);
+  });
+}
+
 auto FindConstraint(Constraints& constraints, std::string_view name) {
   return absl::c_find_if(constraints, [&](const auto& constraint) {
     return constraint->constraint_name == name;
@@ -898,7 +915,7 @@ bool ConstraintUsesColumn(duckdb::ClientContext& context,
   const auto& columns = table.GetColumns();
   switch (constraint.type) {
     case duckdb::ConstraintType::NOT_NULL:
-      return search::IsNotNullOn(constraint, column);
+      return IsNotNullOn(constraint, column);
     case duckdb::ConstraintType::CHECK:
       return !columns.GetColumn(column).Generated() &&
              duckdb::Binder::CreateTableBinder(context,
@@ -1310,7 +1327,7 @@ duckdb::unique_ptr<duckdb::CatalogEntry> SearchTableEntry::AlterDropNotNull(
   }
   auto definition = Definition();
   std::erase_if(definition->constraints, [&](const auto& constraint) {
-    return search::IsNotNullOn(*constraint, column);
+    return IsNotNullOn(*constraint, column);
   });
   return Altered(context, info, std::move(definition));
 }
@@ -1550,7 +1567,7 @@ duckdb::unique_ptr<duckdb::CatalogEntry> SearchTableEntry::AlterColumnType(
                std::move(conversion));
       // Checked in the catalog alter, not in the ALTER plan like ADD
       // CONSTRAINT: ALTER COLUMN TYPE still rewrites the rows here.
-      if (search::HasNotNull(GetConstraints(), changed)) {
+      if (HasNotNull(GetConstraints(), changed)) {
         search::CheckStoredRows(
           context, altered.RowsWithOwn(context).Version(),
           search::RowConstraint{

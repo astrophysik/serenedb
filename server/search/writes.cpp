@@ -498,7 +498,11 @@ bool HasOwnRows(const StoreWrites& w) {
 bool ReadsPatchedColumn(const catalog::InvertedIndexConfig& config,
                         const SegmentPatch& patch) {
   return absl::c_any_of(patch.fields, [&](const irs::FieldPatch& field) {
-    return IndexesColumn(config, field.field);
+    return config.ReadsColumn(field.field) ||
+           absl::c_any_of(
+             config.constraint_keys, [&](const catalog::ConstraintKey& key) {
+               return absl::c_linear_search(key.columns, field.field);
+             });
   });
 }
 

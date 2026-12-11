@@ -55,15 +55,6 @@
 #include "search/store_version.h"
 
 namespace sdb::search {
-bool IndexesColumn(const catalog::InvertedIndexConfig& config,
-                   irs::field_id column) noexcept {
-  return config.ReadsColumn(column) ||
-         absl::c_any_of(config.constraint_keys,
-                        [&](const catalog::ConstraintKey& key) {
-                          return absl::c_linear_search(key.columns, column);
-                        });
-}
-
 bool IsRowConstraint(const duckdb::Constraint& constraint) noexcept {
   return constraint.type == duckdb::ConstraintType::CHECK ||
          constraint.type == duckdb::ConstraintType::NOT_NULL;
@@ -80,24 +71,17 @@ std::vector<duckdb::idx_t> RowConstraintOids(
   return oids;
 }
 
-bool IsNotNullOn(const duckdb::Constraint& constraint,
-                 duckdb::LogicalIndex column) noexcept {
-  return constraint.type == duckdb::ConstraintType::NOT_NULL &&
-         constraint.Cast<duckdb::NotNullConstraint>().index == column;
-}
-
-bool HasNotNull(std::span<const duckdb::unique_ptr<duckdb::Constraint>> all,
-                duckdb::LogicalIndex column) noexcept {
-  return absl::c_any_of(all, [&](const auto& constraint) {
-    return IsNotNullOn(*constraint, column);
-  });
-}
-
 AddedConstraints ConstraintsAddedBy(const duckdb::TableCatalogEntry& table,
                                     const duckdb::AlterTableInfo& info) {
   AddedConstraints added;
   const auto apply_not_null = [&](duckdb::LogicalIndex column) {
-    if (!HasNotNull(table.GetConstraints(), column)) {
+    if (absl::c_none_of(
+          table.GetConstraints(),
+          [&](const duckdb::unique_ptr<duckdb::Constraint>& constraint) {
+            return constraint->type == duckdb::ConstraintType::NOT_NULL &&
+                   constraint->Cast<duckdb::NotNullConstraint>().index ==
+                     column;
+          })) {
       added.row_constraints.push_back(
         duckdb::make_uniq<duckdb::NotNullConstraint>(column));
     }
