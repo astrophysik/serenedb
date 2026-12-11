@@ -424,6 +424,43 @@ statement ok
 DROP TABLE acip_column
 
 
+# A writer that writes again after the constraint committed still checks at
+# its commit the rows it wrote before it.
+statement ok
+CREATE TABLE acip_rewrite (a int, b int)
+
+
+connection writer
+statement ok
+BEGIN
+
+
+connection writer
+statement ok
+INSERT INTO acip_rewrite VALUES (1, -1)
+
+
+connection default
+statement ok
+ALTER TABLE acip_rewrite ADD CONSTRAINT acip_rewrite_b_pos CHECK (b > 0)
+
+
+connection writer
+statement ok
+INSERT INTO acip_rewrite VALUES (2, 2)
+
+
+connection writer
+statement error
+COMMIT
+----
+db error: ERROR: CHECK constraint failed on table "acip_rewrite" with expression CHECK((b > 0))
+
+
+statement ok
+DROP TABLE acip_rewrite
+
+
 # Two constraints in one transaction, and a constraint dropped before the
 # commit is not checked there.
 statement ok

@@ -508,18 +508,13 @@ StoreWrites* Writes::FindStoreWrites(duckdb::idx_t store_id) const {
 }
 
 void Writes::Adopt(StoreWrites& w, const catalog::SearchTableEntry& table) {
-  const bool adopted = w.table;
   w.keys.clear();
   AddKeys(w, table);
+  if (!w.checked_constraints_entry || !HasOwnRows(w)) {
+    w.checked_constraints_entry = &table;
+  }
   w.table = &table;
   w.owner = &table;
-  auto declared = RowConstraintOids(table);
-  if (adopted && HasOwnRows(w)) {
-    std::erase_if(declared, [&](duckdb::idx_t oid) {
-      return !absl::c_linear_search(w.checked_row_constraints, oid);
-    });
-  }
-  w.checked_row_constraints = std::move(declared);
 }
 
 void Writes::AddKeys(StoreWrites& w, const catalog::SearchTableEntry& table) {
@@ -1996,9 +1991,6 @@ void Writes::RecordVerified(const catalog::SearchTableEntry& table,
                             std::shared_ptr<const RowConstraint> constraint) {
   auto& w = EnsureStoreWrites(table.Storage());
   absl::MutexLock lock{&w.mutex};
-  if (w.table) {
-    w.checked_row_constraints.push_back(constraint->Oid());
-  }
   w.verified.push_back({.constraint = std::move(constraint),
                         .table = &table,
                         .checked_version = SnapshotState(w)});
@@ -2042,8 +2034,10 @@ void Writes::CatchUpRows(duckdb::ClientContext& context, StoreWrites& w,
     return;
   }
   const auto& latest = *found;
+  SDB_ASSERT(w.checked_constraints_entry);
+  const auto checked_oids = RowConstraintOids(*w.checked_constraints_entry);
   const auto checked = [&](duckdb::idx_t oid) {
-    return absl::c_linear_search(w.checked_row_constraints, oid);
+    return absl::c_linear_search(checked_oids, oid);
   };
   if (absl::c_all_of(latest.GetConstraints(), [&](const auto& constraint) {
         return !IsRowConstraint(*constraint) || checked(constraint->oid);
@@ -2081,8 +2075,8 @@ void Writes::CatchUpRows(duckdb::ClientContext& context, StoreWrites& w,
                         live->Removed(written[i]->segment->Id()),
                         CheckedRows::New);
     });
-    w.checked_row_constraints.push_back(row->Oid());
   }
+  w.checked_constraints_entry = &latest;
 }
 
 void Writes::CatchUpKeys(duckdb::ClientContext& context, StoreWrites& w) {

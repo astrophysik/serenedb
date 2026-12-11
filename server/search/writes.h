@@ -116,7 +116,7 @@ struct StoreWrites {
     std::shared_ptr<const StoreVersion> checked_version;
   };
   std::vector<VerifiedConstraint> verified;
-  std::vector<duckdb::idx_t> checked_row_constraints;
+  const catalog::SearchTableEntry* checked_constraints_entry = nullptr;
   // The unique keys of the rows this transaction removed, for every unique
   // key a foreign key references, and how many of them were checked; a key
   // first referenced after the transaction removed rows misses theirs until
