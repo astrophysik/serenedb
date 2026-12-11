@@ -111,7 +111,7 @@ struct StoreWrites {
   std::optional<LiveSegments> checked;
   bool merge_inserted = false;
   struct PendingConstraintCheck {
-    std::variant<KeySpec, std::shared_ptr<const RowConstraint>> constraint;
+    std::variant<KeySpec, RowConstraint> constraint;
     const catalog::SearchTableEntry* table = nullptr;
     std::shared_ptr<const StoreVersion> checked_version;
   };
@@ -334,7 +334,7 @@ class Writes {
                        const KeySpec& spec);
 
   void AddPendingCheck(const catalog::SearchTableEntry& table,
-                       std::shared_ptr<const RowConstraint> constraint);
+                       RowConstraint constraint);
 
   void CatchUpPendingChecks(duckdb::ClientContext& context, const Store& store);
 

@@ -30,16 +30,9 @@
 #include <duckdb/parser/constraints/check_constraint.hpp>
 #include <duckdb/parser/constraints/not_null_constraint.hpp>
 #include <duckdb/parser/constraints/unique_constraint.hpp>
-#include <duckdb/parser/expression/cast_expression.hpp>
-#include <duckdb/parser/expression/columnref_expression.hpp>
-#include <duckdb/parser/expression/comparison_expression.hpp>
-#include <duckdb/parser/expression/constant_expression.hpp>
-#include <duckdb/parser/expression/operator_expression.hpp>
-#include <duckdb/parser/parsed_data/create_table_info.hpp>
 #include <duckdb/planner/binder.hpp>
 #include <duckdb/planner/constraints/bound_check_constraint.hpp>
 #include <duckdb/planner/constraints/bound_not_null_constraint.hpp>
-#include <duckdb/planner/expression_binder.hpp>
 #include <duckdb/storage/data_table.hpp>
 #include <iresearch/index/table_filter_iterator.hpp>
 #include <iresearch/utils/assert.hpp>
@@ -113,42 +106,6 @@ std::vector<duckdb::unique_ptr<duckdb::Constraint>> RowConstraintsAddedBy(
       break;
   }
   return added;
-}
-
-duckdb::unique_ptr<duckdb::ParsedExpression> ConstraintViolationPredicate(
-  duckdb::Binder& binder, const duckdb::TableCatalogEntry& table,
-  const duckdb::Constraint& constraint) {
-  if (constraint.type == duckdb::ConstraintType::NOT_NULL) {
-    const auto& column = table.GetColumns().GetColumn(
-      constraint.Cast<duckdb::NotNullConstraint>().index);
-    return duckdb::make_uniq<duckdb::OperatorExpression>(
-      duckdb::ExpressionType::OPERATOR_IS_NULL,
-      duckdb::make_uniq<duckdb::ColumnRefExpression>(column.Name()));
-  }
-  auto check = constraint.Cast<duckdb::CheckConstraint>().expression->Copy();
-  auto bound = check->Copy();
-  if (duckdb::ExpressionBinder{binder, binder.context}
-        .Bind(bound)
-        ->GetReturnType()
-        .id() == duckdb::LogicalTypeId::BOOLEAN) {
-    return duckdb::make_uniq<duckdb::OperatorExpression>(
-      duckdb::ExpressionType::OPERATOR_NOT, std::move(check));
-  }
-  return duckdb::make_uniq<duckdb::ComparisonExpression>(
-    duckdb::ExpressionType::COMPARE_EQUAL,
-    duckdb::make_uniq<duckdb::CastExpression>(duckdb::LogicalType::INTEGER,
-                                              std::move(check)),
-    duckdb::make_uniq<duckdb::ConstantExpression>(duckdb::Literal::Integer(0)));
-}
-
-void NameCheckConstraint(const duckdb::TableCatalogEntry& table,
-                         duckdb::Constraint& constraint) {
-  auto definition =
-    duckdb::unique_ptr_cast<duckdb::CreateInfo, duckdb::CreateTableInfo>(
-      table.GetInfo());
-  definition->constraints.push_back(constraint.Copy());
-  definition->NameConstraints();
-  constraint.constraint_name = definition->constraints.back()->constraint_name;
 }
 
 RowConstraint::RowConstraint(const duckdb::TableCatalogEntry& table,
@@ -276,17 +233,17 @@ uint64_t RowConstraint::CheckSegment(duckdb::ClientContext& context,
   return read;
 }
 
-std::vector<std::shared_ptr<const RowConstraint>> BindRowConstraints(
+std::vector<RowConstraint> BindRowConstraints(
   duckdb::ClientContext& context, const catalog::SearchTableEntry& table) {
   auto binder =
     duckdb::Binder::CreateTableBinder(context, table.ParentSchema(context));
-  std::vector<std::shared_ptr<const RowConstraint>> bound;
+  std::vector<RowConstraint> bound;
   for (const auto& constraint : table.GetConstraints()) {
     if (IsRowConstraint(*constraint)) {
-      bound.push_back(std::make_shared<const RowConstraint>(
+      bound.emplace_back(
         table,
         binder->BindConstraint(*constraint, table.name, table.GetColumns()),
-        constraint->oid));
+        constraint->oid);
     }
   }
   return bound;

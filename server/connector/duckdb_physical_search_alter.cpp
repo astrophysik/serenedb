@@ -24,10 +24,16 @@
 
 #include <duckdb/common/vector_operations/vector_operations.hpp>
 #include <duckdb/main/table_description.hpp>
+#include <duckdb/parser/constraints/check_constraint.hpp>
 #include <duckdb/parser/constraints/foreign_key_constraint.hpp>
 #include <duckdb/parser/constraints/not_null_constraint.hpp>
+#include <duckdb/parser/expression/cast_expression.hpp>
 #include <duckdb/parser/expression/columnref_expression.hpp>
+#include <duckdb/parser/expression/comparison_expression.hpp>
 #include <duckdb/parser/expression/conjunction_expression.hpp>
+#include <duckdb/parser/expression/constant_expression.hpp>
+#include <duckdb/parser/expression/operator_expression.hpp>
+#include <duckdb/parser/parsed_data/create_table_info.hpp>
 #include <duckdb/parser/tableref/basetableref.hpp>
 #include <duckdb/planner/expression_binder.hpp>
 #include <duckdb/planner/expression_binder/where_binder.hpp>
@@ -52,14 +58,49 @@ namespace {
 
 using catalog::SearchTableEntry;
 
+duckdb::unique_ptr<duckdb::ParsedExpression> ConstraintViolationPredicate(
+  duckdb::Binder& binder, const duckdb::TableCatalogEntry& table,
+  const duckdb::Constraint& constraint) {
+  if (constraint.type == duckdb::ConstraintType::NOT_NULL) {
+    const auto& column = table.GetColumns().GetColumn(
+      constraint.Cast<duckdb::NotNullConstraint>().index);
+    return duckdb::make_uniq<duckdb::OperatorExpression>(
+      duckdb::ExpressionType::OPERATOR_IS_NULL,
+      duckdb::make_uniq<duckdb::ColumnRefExpression>(column.Name()));
+  }
+  auto check = constraint.Cast<duckdb::CheckConstraint>().expression->Copy();
+  auto bound = check->Copy();
+  if (duckdb::ExpressionBinder{binder, binder.context}
+        .Bind(bound)
+        ->GetReturnType()
+        .id() == duckdb::LogicalTypeId::BOOLEAN) {
+    return duckdb::make_uniq<duckdb::OperatorExpression>(
+      duckdb::ExpressionType::OPERATOR_NOT, std::move(check));
+  }
+  return duckdb::make_uniq<duckdb::ComparisonExpression>(
+    duckdb::ExpressionType::COMPARE_EQUAL,
+    duckdb::make_uniq<duckdb::CastExpression>(duckdb::LogicalType::INTEGER,
+                                              std::move(check)),
+    duckdb::make_uniq<duckdb::ConstantExpression>(duckdb::Literal::Integer(0)));
+}
+
+void NameCheckConstraint(const duckdb::TableCatalogEntry& table,
+                         duckdb::Constraint& constraint) {
+  auto definition =
+    duckdb::unique_ptr_cast<duckdb::CreateInfo, duckdb::CreateTableInfo>(
+      table.GetInfo());
+  definition->constraints.push_back(constraint.Copy());
+  definition->NameConstraints();
+  constraint.constraint_name = definition->constraints.back()->constraint_name;
+}
+
 duckdb::unique_ptr<duckdb::LogicalOperator> ViolationScanPlan(
   duckdb::Binder& binder, const SearchTableEntry& table,
   std::span<const duckdb::unique_ptr<duckdb::Constraint>> constraints,
   duckdb::unique_ptr<duckdb::LogicalOperator> scan) {
   duckdb::unique_ptr<duckdb::ParsedExpression> predicate;
   for (const auto& constraint : constraints) {
-    auto violation =
-      search::ConstraintViolationPredicate(binder, table, *constraint);
+    auto violation = ConstraintViolationPredicate(binder, table, *constraint);
     predicate = predicate ? duckdb::make_uniq<duckdb::ConjunctionExpression>(
                               duckdb::ExpressionType::CONJUNCTION_OR,
                               std::move(predicate), std::move(violation))
@@ -124,10 +165,9 @@ class AlterGlobalState final : public duckdb::GlobalSinkState {
     auto binder =
       duckdb::Binder::CreateTableBinder(context, table.ParentSchema(context));
     for (const auto& constraint : added) {
-      _added_constraints.push_back(
-        std::make_shared<const search::RowConstraint>(
-          table,
-          binder->BindConstraint(*constraint, table.name, table.GetColumns())));
+      _added_constraints.emplace_back(
+        table,
+        binder->BindConstraint(*constraint, table.name, table.GetColumns()));
     }
     if (!_adds_key && !_added_constraints.empty()) {
       _floor = _store->ArmCompactionFloor(context);
@@ -136,11 +176,11 @@ class AlterGlobalState final : public duckdb::GlobalSinkState {
 
   [[noreturn]] void ThrowViolation(duckdb::DataChunk& violating_rows) const {
     if (_added_constraints.size() == 1) {
-      _added_constraints.front()->ThrowViolation();
+      _added_constraints.front().ThrowViolation();
     }
     for (size_t i = 0; i != _added_constraints.size(); ++i) {
       if (duckdb::VectorOperations::HasNull(violating_rows.data[i])) {
-        _added_constraints[i]->ThrowViolation();
+        _added_constraints[i].ThrowViolation();
       }
     }
     SDB_UNREACHABLE();
@@ -149,18 +189,19 @@ class AlterGlobalState final : public duckdb::GlobalSinkState {
   void CompleteVerification(duckdb::ClientContext& context) {
     const auto& table = TableToAlter(context, _info);
     auto& writes = ConnectionContext::Get(context).Transaction().SearchTxn();
-    std::vector<std::shared_ptr<const search::RowConstraint>> added;
-    for (const auto& constraint : search::BindRowConstraints(context, table)) {
-      if (!absl::c_linear_search(_declared_row_constraints,
-                                 constraint->Oid())) {
-        writes.AddPendingCheck(table, constraint);
-        added.push_back(constraint);
+    std::vector<search::RowConstraint> added;
+    for (auto& constraint : search::BindRowConstraints(context, table)) {
+      if (!absl::c_linear_search(_declared_row_constraints, constraint.Oid())) {
+        added.push_back(std::move(constraint));
       }
     }
     SDB_ASSERT(absl::c_is_permutation(
       added, _added_constraints, [](const auto& lhs, const auto& rhs) {
-        return lhs->Type() == rhs->Type() && lhs->Name() == rhs->Name();
+        return lhs.Type() == rhs.Type() && lhs.Name() == rhs.Name();
       }));
+    for (auto& constraint : added) {
+      writes.AddPendingCheck(table, std::move(constraint));
+    }
 
     if (_adds_key) {
       table.RewriteRows(context);
@@ -181,7 +222,7 @@ class AlterGlobalState final : public duckdb::GlobalSinkState {
   const duckdb::AlterTableInfo& _info;
   std::shared_ptr<search::Store> _store;
   bool _adds_key;
-  std::vector<std::shared_ptr<const search::RowConstraint>> _added_constraints;
+  std::vector<search::RowConstraint> _added_constraints;
   search::CompactionClaims::FloorGuard _floor;
 };
 
@@ -202,7 +243,7 @@ duckdb::unique_ptr<duckdb::LogicalOperator> BindConstraintAlter(
   if (info->alter_table_type == duckdb::AlterTableType::ADD_CONSTRAINT) {
     auto& constraint = *info->Cast<duckdb::AddConstraintInfo>().constraint;
     if (constraint.type == duckdb::ConstraintType::CHECK) {
-      search::NameCheckConstraint(table, constraint);
+      NameCheckConstraint(table, constraint);
     }
   }
   duckdb::BaseTableRef ref{duckdb::TableDescription{info->GetQualifiedName()}};

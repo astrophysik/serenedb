@@ -29,8 +29,6 @@
 #include <duckdb/main/client_context.hpp>
 #include <duckdb/parser/constraint.hpp>
 #include <duckdb/parser/parsed_data/alter_table_info.hpp>
-#include <duckdb/parser/parsed_expression.hpp>
-#include <duckdb/planner/binder.hpp>
 #include <duckdb/planner/bound_constraint.hpp>
 #include <duckdb/planner/expression.hpp>
 #include <iresearch/index/column_extract.hpp>
@@ -58,13 +56,6 @@ std::vector<duckdb::idx_t> RowConstraintOids(
 
 std::vector<duckdb::unique_ptr<duckdb::Constraint>> RowConstraintsAddedBy(
   const duckdb::TableCatalogEntry& table, const duckdb::AlterTableInfo& info);
-
-duckdb::unique_ptr<duckdb::ParsedExpression> ConstraintViolationPredicate(
-  duckdb::Binder& binder, const duckdb::TableCatalogEntry& table,
-  const duckdb::Constraint& constraint);
-
-void NameCheckConstraint(const duckdb::TableCatalogEntry& table,
-                         duckdb::Constraint& constraint);
 
 enum class CheckedRows : uint8_t {
   Existing,
@@ -99,7 +90,7 @@ class RowConstraint {
   std::string _name;
 };
 
-std::vector<std::shared_ptr<const RowConstraint>> BindRowConstraints(
+std::vector<RowConstraint> BindRowConstraints(
   duckdb::ClientContext& context, const catalog::SearchTableEntry& table);
 
 void CheckStoredRows(duckdb::ClientContext& context,

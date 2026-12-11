@@ -484,9 +484,8 @@ bool PassedRowConstraint(const StoreWrites& w, duckdb::idx_t oid) {
            w.checked_constraints_entry->GetConstraints(),
            [&](const auto& constraint) { return constraint->oid == oid; }) ||
          absl::c_any_of(w.pending_constraint_checks, [&](const auto& check) {
-           const auto* row = std::get_if<std::shared_ptr<const RowConstraint>>(
-             &check.constraint);
-           return row && (*row)->Oid() == oid;
+           const auto* row = std::get_if<RowConstraint>(&check.constraint);
+           return row && row->Oid() == oid;
          });
 }
 
@@ -1320,8 +1319,7 @@ uint64_t Writes::CheckSince(duckdb::ClientContext& context, StoreWrites& w,
     return 0;
   }
   uint64_t read = 0;
-  if (const auto* row =
-        std::get_if<std::shared_ptr<const RowConstraint>>(&check.constraint)) {
+  if (const auto* row = std::get_if<RowConstraint>(&check.constraint)) {
     std::optional<LiveSegments> own;
     if (!w.changes.patches.empty()) {
       std::vector<std::shared_ptr<const irs::DocRemoval>> skipped{
@@ -1337,10 +1335,10 @@ uint64_t Writes::CheckSince(duckdb::ClientContext& context, StoreWrites& w,
     const auto changed = ChangedRows(*check.checked_version, own ? *own : now);
     std::atomic<uint64_t> checked = 0;
     irs::On(context)(changed.size(), [&](size_t i) {
-      checked.fetch_add((*row)->CheckSegment(
-                          context, *changed[i].segment, changed[i].rows.get(),
+      checked.fetch_add(
+        row->CheckSegment(context, *changed[i].segment, changed[i].rows.get(),
                           changed[i].removed, CheckedRows::Existing),
-                        std::memory_order_relaxed);
+        std::memory_order_relaxed);
     });
     return checked.load(std::memory_order_relaxed);
   }
@@ -1419,9 +1417,8 @@ bool Writes::StillDeclared(
                                        return constraint->oid == oid;
                                      });
   };
-  if (const auto* row =
-        std::get_if<std::shared_ptr<const RowConstraint>>(&check.constraint)) {
-    return declares((*row)->Oid());
+  if (const auto* row = std::get_if<RowConstraint>(&check.constraint)) {
+    return declares(row->Oid());
   }
   const auto field = std::get<KeySpec>(check.constraint).key.field;
   if (declares(field)) {
@@ -2067,7 +2064,7 @@ void Writes::VerifyUniqueKey(duckdb::ClientContext& context,
 }
 
 void Writes::AddPendingCheck(const catalog::SearchTableEntry& table,
-                             std::shared_ptr<const RowConstraint> constraint) {
+                             RowConstraint constraint) {
   auto& w = EnsureStoreWrites(table.Storage());
   absl::MutexLock lock{&w.mutex};
   w.pending_constraint_checks.push_back({.constraint = std::move(constraint),
@@ -2127,13 +2124,13 @@ void Writes::CatchUpRows(duckdb::ClientContext& context, StoreWrites& w) {
   }
   std::optional<LiveSegments> live;
   for (const auto& row : BindRowConstraints(context, *latest)) {
-    if (PassedRowConstraint(w, row->Oid())) {
+    if (PassedRowConstraint(w, row.Oid())) {
       continue;
     }
     if (absl::c_any_of(w.changes.patches, [&](const SegmentPatch& patch) {
           return absl::c_any_of(patch.fields,
                                 [&](const irs::FieldPatch& field) {
-                                  return row->ReadsColumn(field.field);
+                                  return row.ReadsColumn(field.field);
                                 });
         })) {
       ThrowConcurrentUpdate();
@@ -2149,9 +2146,9 @@ void Writes::CatchUpRows(duckdb::ClientContext& context, StoreWrites& w) {
       written.push_back(&w.piece);
     }
     irs::On(context)(written.size(), [&](size_t i) {
-      row->CheckSegment(context, written[i]->View(), nullptr,
-                        live->Removed(written[i]->segment->Id()),
-                        CheckedRows::New);
+      row.CheckSegment(context, written[i]->View(), nullptr,
+                       live->Removed(written[i]->segment->Id()),
+                       CheckedRows::New);
     });
   }
   w.checked_constraints_entry = latest;
