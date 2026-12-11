@@ -30,6 +30,7 @@
 #include <duckdb/parser/constraint.hpp>
 #include <duckdb/parser/parsed_data/alter_table_info.hpp>
 #include <duckdb/parser/parsed_expression.hpp>
+#include <duckdb/planner/binder.hpp>
 #include <duckdb/planner/bound_constraint.hpp>
 #include <duckdb/planner/expression.hpp>
 #include <iresearch/index/column_extract.hpp>
@@ -125,8 +126,12 @@ struct AddedConstraints {
 
 AddedConstraints ConstraintsAddedBy(const duckdb::TableCatalogEntry& table,
                                     const duckdb::AlterTableInfo& info);
-duckdb::unique_ptr<duckdb::ParsedExpression> ViolationPredicate(
-  const duckdb::TableCatalogEntry& table, const duckdb::Constraint& constraint);
+// True for the rows of `table` that violate `constraint`, for `binder`, which
+// has the table bound. A CHECK holds as CheckBinder checks it: where its value
+// cast to INTEGER is not 0.
+duckdb::unique_ptr<duckdb::ParsedExpression> ConstraintViolationPredicate(
+  duckdb::Binder& binder, const duckdb::TableCatalogEntry& table,
+  const duckdb::Constraint& constraint);
 void NameCheckConstraint(const duckdb::TableCatalogEntry& table,
                          duckdb::Constraint& constraint);
 

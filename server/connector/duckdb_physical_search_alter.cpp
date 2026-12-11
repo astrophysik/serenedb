@@ -55,15 +55,16 @@ duckdb::unique_ptr<duckdb::LogicalOperator> ViolationScanPlan(
   duckdb::Binder& binder, const SearchTableEntry& table,
   std::span<const duckdb::unique_ptr<duckdb::Constraint>> constraints,
   duckdb::unique_ptr<duckdb::LogicalOperator> scan) {
-  duckdb::WhereBinder where_binder{binder, binder.context};
   duckdb::unique_ptr<duckdb::ParsedExpression> predicate;
   for (const auto& constraint : constraints) {
-    auto violation = search::ViolationPredicate(table, *constraint);
+    auto violation =
+      search::ConstraintViolationPredicate(binder, table, *constraint);
     predicate = predicate ? duckdb::make_uniq<duckdb::ConjunctionExpression>(
                               duckdb::ExpressionType::CONJUNCTION_OR,
                               std::move(predicate), std::move(violation))
                           : std::move(violation);
   }
+  duckdb::WhereBinder where_binder{binder, binder.context};
   auto filter =
     duckdb::make_uniq<duckdb::LogicalFilter>(where_binder.Bind(predicate));
   filter->AddChild(std::move(scan));
@@ -228,10 +229,7 @@ SereneDBSearchAlter::GetGlobalSinkState(duckdb::ClientContext& context) const {
 duckdb::SinkResultType SereneDBSearchAlter::Sink(
   duckdb::ExecutionContext&, duckdb::DataChunk& chunk,
   duckdb::OperatorSinkInput& input) const {
-  if (chunk.size() != 0) {
-    input.global_state.Cast<AlterGlobalState>().ThrowViolation(chunk);
-  }
-  return duckdb::SinkResultType::NEED_MORE_INPUT;
+  input.global_state.Cast<AlterGlobalState>().ThrowViolation(chunk);
 }
 
 duckdb::SinkFinalizeType SereneDBSearchAlter::Finalize(

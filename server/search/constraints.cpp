@@ -31,12 +31,16 @@
 #include <duckdb/parser/constraints/foreign_key_constraint.hpp>
 #include <duckdb/parser/constraints/not_null_constraint.hpp>
 #include <duckdb/parser/constraints/unique_constraint.hpp>
+#include <duckdb/parser/expression/cast_expression.hpp>
 #include <duckdb/parser/expression/columnref_expression.hpp>
+#include <duckdb/parser/expression/comparison_expression.hpp>
+#include <duckdb/parser/expression/constant_expression.hpp>
 #include <duckdb/parser/expression/operator_expression.hpp>
 #include <duckdb/parser/parsed_data/create_table_info.hpp>
 #include <duckdb/planner/binder.hpp>
 #include <duckdb/planner/constraints/bound_check_constraint.hpp>
 #include <duckdb/planner/constraints/bound_not_null_constraint.hpp>
+#include <duckdb/planner/expression_binder.hpp>
 #include <duckdb/storage/data_table.hpp>
 #include <iresearch/index/table_filter_iterator.hpp>
 #include <iresearch/utils/assert.hpp>
@@ -399,7 +403,7 @@ bool HasNotNull(std::span<const duckdb::unique_ptr<duckdb::Constraint>> all,
 AddedConstraints ConstraintsAddedBy(const duckdb::TableCatalogEntry& table,
                                     const duckdb::AlterTableInfo& info) {
   AddedConstraints added;
-  const auto not_null = [&](duckdb::LogicalIndex column) {
+  const auto apply_not_null = [&](duckdb::LogicalIndex column) {
     if (!HasNotNull(table.GetConstraints(), column)) {
       added.row_constraints.push_back(
         duckdb::make_uniq<duckdb::NotNullConstraint>(column));
@@ -409,7 +413,7 @@ AddedConstraints ConstraintsAddedBy(const duckdb::TableCatalogEntry& table,
     const auto& path = info.Cast<duckdb::SetNotNullInfo>().column_path;
     if (path.size() == 1 && table.ColumnExists(path[0]) &&
         !table.GetColumn(path[0]).Generated()) {
-      not_null(table.GetColumn(path[0]).Logical());
+      apply_not_null(table.GetColumn(path[0]).Logical());
     }
     return added;
   }
@@ -428,7 +432,7 @@ AddedConstraints ConstraintsAddedBy(const duckdb::TableCatalogEntry& table,
           break;
         }
         for (const auto column : unique.GetLogicalIndexes(table.GetColumns())) {
-          not_null(column);
+          apply_not_null(column);
         }
       }
       added.adds_key = true;
@@ -444,8 +448,8 @@ AddedConstraints ConstraintsAddedBy(const duckdb::TableCatalogEntry& table,
   return added;
 }
 
-duckdb::unique_ptr<duckdb::ParsedExpression> ViolationPredicate(
-  const duckdb::TableCatalogEntry& table,
+duckdb::unique_ptr<duckdb::ParsedExpression> ConstraintViolationPredicate(
+  duckdb::Binder& binder, const duckdb::TableCatalogEntry& table,
   const duckdb::Constraint& constraint) {
   if (constraint.type == duckdb::ConstraintType::NOT_NULL) {
     const auto& column = table.GetColumns().GetColumn(
@@ -454,9 +458,20 @@ duckdb::unique_ptr<duckdb::ParsedExpression> ViolationPredicate(
       duckdb::ExpressionType::OPERATOR_IS_NULL,
       duckdb::make_uniq<duckdb::ColumnRefExpression>(column.Name()));
   }
-  return duckdb::make_uniq<duckdb::OperatorExpression>(
-    duckdb::ExpressionType::OPERATOR_NOT,
-    constraint.Cast<duckdb::CheckConstraint>().expression->Copy());
+  auto check = constraint.Cast<duckdb::CheckConstraint>().expression->Copy();
+  auto bound = check->Copy();
+  if (duckdb::ExpressionBinder{binder, binder.context}
+        .Bind(bound)
+        ->GetReturnType()
+        .id() == duckdb::LogicalTypeId::BOOLEAN) {
+    return duckdb::make_uniq<duckdb::OperatorExpression>(
+      duckdb::ExpressionType::OPERATOR_NOT, std::move(check));
+  }
+  return duckdb::make_uniq<duckdb::ComparisonExpression>(
+    duckdb::ExpressionType::COMPARE_EQUAL,
+    duckdb::make_uniq<duckdb::CastExpression>(duckdb::LogicalType::INTEGER,
+                                              std::move(check)),
+    duckdb::make_uniq<duckdb::ConstantExpression>(duckdb::Literal::Integer(0)));
 }
 
 void NameCheckConstraint(const duckdb::TableCatalogEntry& table,

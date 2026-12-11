@@ -57,6 +57,40 @@ ALTER TABLE acip ADD CONSTRAINT acip_b_pos CHECK (b < 4000)
 db error: ERROR: constraint "acip_b_pos" for relation "acip" already exists
 
 
+# A CHECK that is not boolean holds where its value cast to INTEGER is not 0,
+# for the rows the ALTER reads as for the rows written later.
+statement ok
+CREATE TABLE acip_numeric (a numeric(4,1))
+
+
+statement ok
+INSERT INTO acip_numeric VALUES (0.4)
+
+
+statement error
+ALTER TABLE acip_numeric ADD CONSTRAINT acip_numeric_a CHECK (a)
+----
+db error: ERROR: check constraint "acip_numeric_a" of relation "acip_numeric" is violated by some row
+
+
+statement ok
+UPDATE acip_numeric SET a = 2.4
+
+
+statement ok
+ALTER TABLE acip_numeric ADD CONSTRAINT acip_numeric_a CHECK (a)
+
+
+statement error
+INSERT INTO acip_numeric VALUES (0.4)
+----
+db error: ERROR: CHECK constraint failed on table "acip_numeric" with expression CHECK(a)
+
+
+statement ok
+DROP TABLE acip_numeric
+
+
 # The transaction's own uncommitted row is checked.
 statement ok
 BEGIN

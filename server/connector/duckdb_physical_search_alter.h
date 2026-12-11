@@ -44,8 +44,14 @@ class SereneDBSearchAlter final : public duckdb::PhysicalOperator {
 
   std::string GetName() const final { return "ALTER"; }
 
-  bool IsSink() const final { return true; }
-  bool ParallelSink() const final { return true; }
+  // Source interface
+  duckdb::SourceResultType GetDataInternal(
+    duckdb::ExecutionContext& context, duckdb::DataChunk& chunk,
+    duckdb::OperatorSourceInput& input) const final;
+
+  bool IsSource() const final { return true; }
+
+  // Sink interface
   duckdb::unique_ptr<duckdb::GlobalSinkState> GetGlobalSinkState(
     duckdb::ClientContext& context) const final;
   duckdb::SinkResultType Sink(duckdb::ExecutionContext& context,
@@ -56,10 +62,8 @@ class SereneDBSearchAlter final : public duckdb::PhysicalOperator {
     duckdb::ClientContext& context,
     duckdb::OperatorSinkFinalizeInput& input) const final;
 
-  bool IsSource() const final { return true; }
-  duckdb::SourceResultType GetDataInternal(
-    duckdb::ExecutionContext& context, duckdb::DataChunk& chunk,
-    duckdb::OperatorSourceInput& input) const final;
+  bool IsSink() const final { return true; }
+  bool ParallelSink() const final { return true; }
 
  private:
   duckdb::Catalog& _catalog;
