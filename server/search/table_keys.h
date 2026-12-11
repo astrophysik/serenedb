@@ -39,11 +39,47 @@
 #include "catalog/entry/inverted_index.h"
 #include "catalog/entry/search_table.h"
 #include "connector/column_id.h"
-#include "search/constraints.h"
 #include "search/hot_keys.h"
+#include "search/key_spec.h"
 #include "search/store_commit.h"
 
 namespace sdb::search {
+
+TableKeys ResolveTableKeys(const catalog::SearchTableEntry& table,
+                           duckdb::CatalogTransaction transaction);
+
+// The table reference key `spec` of `table` references, as `transaction`
+// sees it.
+const catalog::SearchTableEntry* ReferencedTable(
+  const catalog::SearchTableEntry& table, const KeySpec& spec,
+  duckdb::CatalogTransaction transaction);
+
+struct ReferencingKey {
+  catalog::SearchTableEntry* table = nullptr;
+  const KeySpec* spec = nullptr;
+};
+
+// The foreign keys among `referencing` that reference unique key `field` of
+// `table` and are still declared, as `transaction` sees them.
+std::vector<ReferencingKey> LiveReferencing(
+  const catalog::SearchTableEntry& table,
+  std::span<const std::shared_ptr<const Referencing>> referencing,
+  irs::field_id field, duckdb::CatalogTransaction transaction);
+
+struct UniqueIndexPart {
+  duckdb::Identifier column;
+  std::string expression;
+  std::string text;
+  duckdb::LogicalType type;
+};
+
+KeySpec UniqueIndexKey(const catalog::SearchTableEntry& table,
+                       irs::field_id field, std::string name,
+                       std::span<const UniqueIndexPart> parts);
+
+std::optional<KeySpec> IndexKeySpec(const catalog::SearchTableEntry& table,
+                                    const catalog::ConstraintKey& key,
+                                    duckdb::CatalogTransaction transaction);
 
 std::vector<irs::field_id> ConflictArbiters(
   const catalog::SearchTableEntry& table,

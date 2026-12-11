@@ -42,7 +42,7 @@
 #include "catalog/entry/search_table.h"
 #include "pg/connection_context.h"
 #include "search/compaction_claims.h"
-#include "search/constraints.h"
+#include "search/row_constraints.h"
 #include "search/store.h"
 #include "search/writes.h"
 

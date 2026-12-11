@@ -80,8 +80,8 @@
 #include "pg/progress_registry.h"
 #include "pg/types/logical.h"
 #include "query/config_variable_names.h"
-#include "search/constraints.h"
 #include "search/store.h"
+#include "search/table_keys.h"
 
 namespace sdb::connector {
 namespace {

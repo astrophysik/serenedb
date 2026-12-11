@@ -51,64 +51,16 @@
 
 namespace sdb::search {
 
-TableKeys ResolveTableKeys(const catalog::SearchTableEntry& table,
-                           duckdb::CatalogTransaction transaction);
-
 // An index or a key of the store with `config` reads `column`, so an in-place
 // patch of it would leave them stale.
 bool IndexesColumn(const catalog::InvertedIndexConfig& config,
                    irs::field_id column) noexcept;
 
-// The table reference key `spec` of `table` references, as `transaction`
-// sees it.
-const catalog::SearchTableEntry* ReferencedTable(
-  const catalog::SearchTableEntry& table, const KeySpec& spec,
-  duckdb::CatalogTransaction transaction);
-
-struct ReferencingKey {
-  catalog::SearchTableEntry* table = nullptr;
-  const KeySpec* spec = nullptr;
-};
-
-// The foreign keys among `referencing` that reference unique key `field` of
-// `table` and are still declared, as `transaction` sees them.
-std::vector<ReferencingKey> LiveReferencing(
-  const catalog::SearchTableEntry& table,
-  std::span<const std::shared_ptr<const Referencing>> referencing,
-  irs::field_id field, duckdb::CatalogTransaction transaction);
-
-struct UniqueIndexPart {
-  duckdb::Identifier column;
-  std::string expression;
-  std::string text;
-  duckdb::LogicalType type;
-};
-
-KeySpec UniqueIndexKey(const catalog::SearchTableEntry& table,
-                       irs::field_id field, std::string name,
-                       std::span<const UniqueIndexPart> parts);
-
-std::optional<KeySpec> IndexKeySpec(const catalog::SearchTableEntry& table,
-                                    const catalog::ConstraintKey& key,
-                                    duckdb::CatalogTransaction transaction);
-
-[[noreturn]] void ThrowDuplicate(duckdb::ClientContext& context,
-                                 const KeySpec& spec, std::string_view key);
-[[noreturn]] void ThrowNotUnique(duckdb::ClientContext& context,
-                                 const KeySpec& spec, std::string_view key);
-[[noreturn]] void ThrowMissingReference(duckdb::ClientContext& context,
-                                        const catalog::SearchTableEntry& table,
-                                        const KeySpec& spec,
-                                        std::string_view key);
-[[noreturn]] void ThrowStillReferenced(duckdb::ClientContext& context,
-                                       const catalog::SearchTableEntry& table,
-                                       const KeySpec& unique,
-                                       const ReferencingKey& referencing,
-                                       std::string_view key);
-
 bool IsRowConstraint(const duckdb::Constraint& constraint) noexcept;
+
 std::vector<duckdb::idx_t> RowConstraintOids(
   const duckdb::TableCatalogEntry& table);
+
 bool IsNotNullOn(const duckdb::Constraint& constraint,
                  duckdb::LogicalIndex column) noexcept;
 bool HasNotNull(std::span<const duckdb::unique_ptr<duckdb::Constraint>> all,
@@ -121,12 +73,11 @@ struct AddedConstraints {
 
 AddedConstraints ConstraintsAddedBy(const duckdb::TableCatalogEntry& table,
                                     const duckdb::AlterTableInfo& info);
-// True for the rows of `table` that violate `constraint`, for `binder`, which
-// has the table bound. A CHECK holds as CheckBinder checks it: where its value
-// cast to INTEGER is not 0.
+
 duckdb::unique_ptr<duckdb::ParsedExpression> ConstraintViolationPredicate(
   duckdb::Binder& binder, const duckdb::TableCatalogEntry& table,
   const duckdb::Constraint& constraint);
+  
 void NameCheckConstraint(const duckdb::TableCatalogEntry& table,
                          duckdb::Constraint& constraint);
 

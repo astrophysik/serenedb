@@ -58,6 +58,17 @@
 namespace sdb::search {
 namespace {
 
+[[noreturn]] void ThrowDuplicate(duckdb::ClientContext& context,
+                                 const KeySpec& spec, std::string_view key) {
+  THROW_SQL_ERROR(ERR_CODE(ERRCODE_UNIQUE_VIOLATION),
+                  ERR_MSG("duplicate key value violates unique constraint \"",
+                          spec.constraint, "\""),
+                  ERR_DETAIL("Key ",
+                             connector::ConstraintKeyText(
+                               context, key, spec.names, spec.types),
+                             " already exists."));
+}
+
 [[noreturn]] void ThrowProposedTwice() {
   THROW_SQL_ERROR(
     ERR_CODE(ERRCODE_CARDINALITY_VIOLATION),
@@ -66,12 +77,55 @@ namespace {
              "command have duplicate constrained values."));
 }
 
+[[noreturn]] void ThrowNotUnique(duckdb::ClientContext& context,
+                                 const KeySpec& spec, std::string_view key) {
+  THROW_SQL_ERROR(
+    ERR_CODE(ERRCODE_UNIQUE_VIOLATION),
+    ERR_MSG("could not create unique index \"", spec.constraint, "\""),
+    ERR_DETAIL(
+      "Key ",
+      connector::ConstraintKeyText(context, key, spec.names, spec.types),
+      " is duplicated."));
+}
+
 void AddChanged(StoreWrites& w, Tick snapshot,
                 std::shared_ptr<const irs::DocRemoval> rows) {
   if (w.changed.empty() || w.changed.back().snapshot != snapshot) {
     w.changed.push_back({.snapshot = snapshot});
   }
   w.changed.back().rows.push_back(std::move(rows));
+}
+
+[[noreturn]] void ThrowMissingReference(duckdb::ClientContext& context,
+                                        const catalog::SearchTableEntry& table,
+                                        const KeySpec& spec,
+                                        std::string_view key) {
+  THROW_SQL_ERROR(
+    ERR_CODE(ERRCODE_FOREIGN_KEY_VIOLATION),
+    ERR_MSG("insert or update on table \"", table.name.GetIdentifierName(),
+            "\" violates foreign key constraint \"", spec.constraint, "\""),
+    ERR_DETAIL(
+      "Key ",
+      connector::ConstraintKeyText(context, key, spec.names, spec.types),
+      " is not present in table \"", spec.referenced.GetIdentifierName(),
+      "\"."));
+}
+
+[[noreturn]] void ThrowStillReferenced(duckdb::ClientContext& context,
+                                       const catalog::SearchTableEntry& table,
+                                       const KeySpec& unique,
+                                       const ReferencingKey& referencing,
+                                       std::string_view key) {
+  const auto& child = referencing.table->name.GetIdentifierName();
+  THROW_SQL_ERROR(
+    ERR_CODE(ERRCODE_FOREIGN_KEY_VIOLATION),
+    ERR_MSG("update or delete on table \"", table.name.GetIdentifierName(),
+            "\" violates foreign key constraint \"",
+            referencing.spec->constraint, "\" on table \"", child, "\""),
+    ERR_DETAIL(
+      "Key ",
+      connector::ConstraintKeyText(context, key, unique.names, unique.types),
+      " is still referenced from table \"", child, "\"."));
 }
 
 bool HasUniqueKeys(const StoreWrites& w) noexcept {

@@ -96,10 +96,11 @@
 #include "pg/connection_context.h"
 #include "query/config.h"
 #include "query/config_variable_names.h"
-#include "search/constraints.h"
+#include "search/row_constraints.h"
 #include "search/scorer_options.h"
 #include "search/store.h"
 #include "search/store_version.h"
+#include "search/table_keys.h"
 
 namespace sdb::catalog {
 namespace {

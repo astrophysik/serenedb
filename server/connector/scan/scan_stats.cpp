@@ -36,7 +36,7 @@
 #include "connector/constraint_keys.h"
 #include "connector/scan/scan_bind.h"
 #include "connector/scan/scan_function.h"
-#include "search/constraints.h"
+#include "search/key_spec.h"
 
 namespace sdb::connector {
 namespace {

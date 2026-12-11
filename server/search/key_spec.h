@@ -67,8 +67,6 @@ struct Referencing {
   irs::field_id referenced = 0;
 };
 
-// The keys a version of a table enforces, and its foreign keys the referenced
-// tables' stores track.
 struct TableKeys {
   std::vector<KeySpec> specs;
   std::vector<std::shared_ptr<const Referencing>> referencing;

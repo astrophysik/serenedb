@@ -4,7 +4,7 @@ target_sources(
         engine.cpp
         hot_keys.cpp
         compaction_claims.cpp
-        constraints.cpp
+        row_constraints.cpp
         log_entry.cpp
         store.cpp
         store_stats.cpp
