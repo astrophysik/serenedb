@@ -26,6 +26,8 @@
 #include <duckdb/common/identifier.hpp>
 #include <duckdb/common/types.hpp>
 #include <duckdb/common/types/data_chunk.hpp>
+#include <duckdb/common/types/selection_vector.hpp>
+#include <duckdb/execution/expression_executor.hpp>
 #include <duckdb/main/client_context.hpp>
 #include <duckdb/parser/constraint.hpp>
 #include <duckdb/parser/parsed_data/alter_table_info.hpp>
@@ -34,6 +36,7 @@
 #include <iresearch/index/column_extract.hpp>
 #include <iresearch/index/document_mask.hpp>
 #include <iresearch/index/segment_view.hpp>
+#include <iresearch/index/table_filter_iterator.hpp>
 #include <iresearch/types.hpp>
 #include <memory>
 #include <optional>
@@ -64,6 +67,23 @@ enum class CheckedRows : uint8_t {
 
 class RowConstraint {
  public:
+  // Checks chunks of rows against the constraint, keeping what the chunks of
+  // one pass share.
+  class Checker {
+   public:
+    Checker(duckdb::ClientContext& context, const RowConstraint& constraint,
+            CheckedRows checked);
+
+    void Check(duckdb::DataChunk& rows);
+
+   private:
+    duckdb::ClientContext& _context;
+    const RowConstraint& _constraint;
+    CheckedRows _checked;
+    std::optional<duckdb::ExpressionExecutor> _executor;
+    duckdb::DataChunk _results;
+  };
+
   RowConstraint(const duckdb::TableCatalogEntry& table,
                 duckdb::unique_ptr<duckdb::BoundConstraint> bound,
                 duckdb::idx_t oid = 0);
@@ -71,12 +91,13 @@ class RowConstraint {
   duckdb::ConstraintType Type() const noexcept { return _type; }
   duckdb::idx_t Oid() const noexcept { return _oid; }
   const std::string& Name() const noexcept { return _name; }
+  std::span<const irs::ColumnstoreProjection> Projections() const noexcept {
+    return _projections;
+  }
+  const duckdb::vector<duckdb::LogicalType>& Types() const noexcept {
+    return _types;
+  }
   bool ReadsColumn(irs::field_id column) const noexcept;
-  uint64_t CheckSegment(duckdb::ClientContext& context,
-                        const irs::SegmentView& segment,
-                        const irs::DocumentMask* selected,
-                        const irs::DocumentMask* skipped,
-                        CheckedRows checked) const;
   [[noreturn]] void ThrowViolation() const;
 
  private:
@@ -88,6 +109,28 @@ class RowConstraint {
   std::vector<irs::ColumnstoreProjection> _projections;
   duckdb::vector<duckdb::LogicalType> _types;
   std::string _name;
+};
+
+// Reads the rows of a segment and checks them against one row constraint.
+class RowConstraintScan {
+ public:
+  RowConstraintScan(duckdb::ClientContext& context,
+                    const RowConstraint& constraint, CheckedRows checked);
+
+  // The rows of `segment` in `selected` (all of them when null) and not in
+  // `skipped`; returns how many were checked.
+  uint64_t Check(const irs::SegmentView& segment,
+                 const irs::DocumentMask* selected,
+                 const irs::DocumentMask* skipped);
+
+ private:
+  duckdb::ClientContext& _context;
+  const RowConstraint& _constraint;
+  RowConstraint::Checker _checker;
+  duckdb::DataChunk _chunk;
+  irs::ColFilterStateCache _filter_states;
+  duckdb::SelectionVector _live;
+  duckdb::SelectionVector _kept;
 };
 
 std::vector<RowConstraint> BindRowConstraints(

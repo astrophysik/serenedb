@@ -153,81 +153,99 @@ void RowConstraint::ThrowViolation() const {
                           table, "\" is violated by some row"));
 }
 
-uint64_t RowConstraint::CheckSegment(duckdb::ClientContext& context,
-                                     const irs::SegmentView& segment,
-                                     const irs::DocumentMask* selected,
-                                     const irs::DocumentMask* skipped,
-                                     CheckedRows checked) const {
-  auto& allocator = duckdb::Allocator::Get(context);
-  duckdb::vector<bool> read_columns(_types.size());
-  for (const auto& column : _projections) {
+RowConstraint::Checker::Checker(duckdb::ClientContext& context,
+                                const RowConstraint& constraint,
+                                CheckedRows checked)
+  : _context{context}, _constraint{constraint}, _checked{checked} {
+  if (checked == CheckedRows::Existing &&
+      constraint._type == duckdb::ConstraintType::CHECK) {
+    _executor.emplace(
+      context,
+      *constraint._bound->Cast<duckdb::BoundCheckConstraint>().expression);
+    _results.Initialize(duckdb::Allocator::Get(context),
+                        {duckdb::LogicalType::INTEGER});
+  }
+}
+
+void RowConstraint::Checker::Check(duckdb::DataChunk& rows) {
+  if (_checked == CheckedRows::New) {
+    duckdb::DataTable::VerifyRowConstraint(_context, _constraint._table,
+                                           *_constraint._bound, rows);
+    return;
+  }
+  if (!_executor) {
+    if (duckdb::VectorOperations::HasNull(
+          rows.data[_constraint._not_null_column])) {
+      _constraint.ThrowViolation();
+    }
+    return;
+  }
+  _results.Reset();
+  _executor->ExecuteExpression(rows, _results.data[0]);
+  for (const auto entry : _results.data[0].Values<int32_t>()) {
+    if (entry.IsValid() && entry.GetValue() == 0) {
+      _constraint.ThrowViolation();
+    }
+  }
+}
+
+RowConstraintScan::RowConstraintScan(duckdb::ClientContext& context,
+                                     const RowConstraint& constraint,
+                                     CheckedRows checked)
+  : _context{context},
+    _constraint{constraint},
+    _checker{context, constraint, checked},
+    _live{STANDARD_VECTOR_SIZE + irs::doc_limits::kDocsSlack},
+    _kept{STANDARD_VECTOR_SIZE} {
+  duckdb::vector<bool> read_columns(constraint.Types().size());
+  for (const auto& column : constraint.Projections()) {
     read_columns[column.output_slot] = true;
   }
-  duckdb::DataChunk chunk;
-  chunk.Initialize(allocator, _types, read_columns);
-  std::optional<duckdb::ExpressionExecutor> executor;
-  duckdb::DataChunk results;
-  if (checked == CheckedRows::Existing &&
-      _type == duckdb::ConstraintType::CHECK) {
-    executor.emplace(context,
-                     *_bound->Cast<duckdb::BoundCheckConstraint>().expression);
-    results.Initialize(allocator, {duckdb::LogicalType::INTEGER});
-  }
-  irs::ColFilterStateCache filter_states;
-  duckdb::SelectionVector live{STANDARD_VECTOR_SIZE +
-                               irs::doc_limits::kDocsSlack};
-  duckdb::SelectionVector kept{STANDARD_VECTOR_SIZE};
+  _chunk.Initialize(duckdb::Allocator::Get(context), constraint.Types(),
+                    read_columns);
+}
+
+uint64_t RowConstraintScan::Check(const irs::SegmentView& segment,
+                                  const irs::DocumentMask* selected,
+                                  const irs::DocumentMask* skipped) {
   uint64_t read = 0;
   const auto check = [&](duckdb::DataChunk& rows, uint64_t row,
                          std::span<const duckdb::sel_t> live_rows) {
-    context.InterruptCheck();
+    _context.InterruptCheck();
     if (skipped) {
       duckdb::idx_t count = 0;
       for (duckdb::idx_t i = 0; i != rows.size(); ++i) {
         const auto at = live_rows.empty() ? i : live_rows[i];
         if (!skipped->Contains(
               static_cast<irs::doc_id_t>(irs::doc_limits::min() + row + at))) {
-          kept.set_index(count++, i);
+          _kept.set_index(count++, i);
         }
       }
       if (count == 0) {
         return true;
       }
       if (count != rows.size()) {
-        rows.Slice(kept, count);
+        rows.Slice(_kept, count);
       }
     }
     read += rows.size();
-    if (checked == CheckedRows::New) {
-      duckdb::DataTable::VerifyRowConstraint(context, _table, *_bound, rows);
-    } else if (!executor) {
-      if (duckdb::VectorOperations::HasNull(rows.data[_not_null_column])) {
-        ThrowViolation();
-      }
-    } else {
-      results.Reset();
-      executor->ExecuteExpression(rows, results.data[0]);
-      for (const auto entry : results.data[0].Values<int32_t>()) {
-        if (entry.IsValid() && entry.GetValue() == 0) {
-          ThrowViolation();
-        }
-      }
-    }
+    _checker.Check(rows);
     return true;
   };
   if (!selected) {
-    connector::ScanLiveRows(context, segment, 0, segment.Docs(), _projections,
-                            filter_states, live, chunk, check);
+    connector::ScanLiveRows(_context, segment, 0, segment.Docs(),
+                            _constraint.Projections(), _filter_states, _live,
+                            _chunk, check);
     return read;
   }
   irs::DocumentMask::Cursor cursor{*selected};
   std::array<irs::MaskRun, 64> runs;
   while (const auto count = cursor.ReadRuns(runs)) {
     for (const auto& run : std::span{runs}.first(count)) {
-      connector::ScanLiveRows(context, segment,
-                              run.min - irs::doc_limits::min(),
-                              run.max + 1 - irs::doc_limits::min(),
-                              _projections, filter_states, live, chunk, check);
+      connector::ScanLiveRows(
+        _context, segment, run.min - irs::doc_limits::min(),
+        run.max + 1 - irs::doc_limits::min(), _constraint.Projections(),
+        _filter_states, _live, _chunk, check);
     }
   }
   return read;
@@ -255,8 +273,8 @@ void CheckStoredRows(duckdb::ClientContext& context,
   version.OpenColumns();
   const auto segments = version.Segments();
   irs::On(context)(segments.size(), [&](size_t i) {
-    constraint.CheckSegment(context, segments[i], nullptr, nullptr,
-                            CheckedRows::Existing);
+    RowConstraintScan{context, constraint, CheckedRows::Existing}.Check(
+      segments[i], nullptr, nullptr);
   });
 }
 

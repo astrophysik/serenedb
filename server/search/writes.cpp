@@ -1336,8 +1336,8 @@ uint64_t Writes::CheckSince(duckdb::ClientContext& context, StoreWrites& w,
     std::atomic<uint64_t> checked = 0;
     irs::On(context)(changed.size(), [&](size_t i) {
       checked.fetch_add(
-        row->CheckSegment(context, *changed[i].segment, changed[i].rows.get(),
-                          changed[i].removed, CheckedRows::Existing),
+        RowConstraintScan{context, *row, CheckedRows::Existing}.Check(
+          *changed[i].segment, changed[i].rows.get(), changed[i].removed),
         std::memory_order_relaxed);
     });
     return checked.load(std::memory_order_relaxed);
@@ -2146,9 +2146,8 @@ void Writes::CatchUpRows(duckdb::ClientContext& context, StoreWrites& w) {
       written.push_back(&w.piece);
     }
     irs::On(context)(written.size(), [&](size_t i) {
-      row.CheckSegment(context, written[i]->View(), nullptr,
-                       live->Removed(written[i]->segment->Id()),
-                       CheckedRows::New);
+      RowConstraintScan{context, row, CheckedRows::New}.Check(
+        written[i]->View(), nullptr, live->Removed(written[i]->segment->Id()));
     });
   }
   w.checked_constraints_entry = latest;
