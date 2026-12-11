@@ -386,7 +386,9 @@ class Writes {
   void CheckRemovedKeys(duckdb::ClientContext& context, StoreWrites& w,
                         bool commit);
   void CatchUpKeys(duckdb::ClientContext& context, StoreWrites& w);
-  void CatchUpRows(duckdb::ClientContext& context, StoreWrites& w, bool commit);
+  void CatchUpRows(duckdb::ClientContext& context, StoreWrites& w);
+  const catalog::SearchTableEntry* UncheckedConstraintsEntry(
+    const StoreWrites& w) const;
   bool StillDeclared(const StoreWrites::PendingConstraintCheck& check) const;
   uint64_t CheckSince(duckdb::ClientContext& context, StoreWrites& w,
                       const StoreWrites::PendingConstraintCheck& check,

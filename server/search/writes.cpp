@@ -424,6 +424,18 @@ bool Owned(const StoreWrites& w, uint64_t id) {
                         });
 }
 
+bool PassedRowConstraint(const StoreWrites& w, duckdb::idx_t oid) {
+  SDB_ASSERT(w.checked_constraints_entry);
+  return absl::c_any_of(
+           w.checked_constraints_entry->GetConstraints(),
+           [&](const auto& constraint) { return constraint->oid == oid; }) ||
+         absl::c_any_of(w.pending_constraint_checks, [&](const auto& check) {
+           const auto* row = std::get_if<std::shared_ptr<const RowConstraint>>(
+             &check.constraint);
+           return row && (*row)->Oid() == oid;
+         });
+}
+
 bool HasOwnRows(const StoreWrites& w) {
   return w.changes.HasBufferedRows() || w.piece.segment ||
          !w.own_segments.empty() || !w.changes.patches.empty();
@@ -2031,41 +2043,33 @@ void Writes::CatchUpPendingChecks(duckdb::ClientContext& context,
   }
 }
 
-void Writes::CatchUpRows(duckdb::ClientContext& context, StoreWrites& w,
-                         bool commit) {
+const catalog::SearchTableEntry* Writes::UncheckedConstraintsEntry(
+  const StoreWrites& w) const {
   if (!w.table || !HasOwnRows(w)) {
-    return;
+    return nullptr;
   }
-  const auto* found = dynamic_cast<const catalog::SearchTableEntry*>(
+  const auto* latest = dynamic_cast<const catalog::SearchTableEntry*>(
     w.table->catalog.Cast<catalog::BaseCatalog>()
       .FindRelation(Latest(*w.table), w.table->oid)
       .get());
-  if (!found) {
-    return;
-  }
-  const auto& latest = *found;
-  SDB_ASSERT(w.checked_constraints_entry);
-  const auto checked_oids = RowConstraintOids(*w.checked_constraints_entry);
-  const auto checked = [&](duckdb::idx_t oid) {
-    return absl::c_linear_search(checked_oids, oid) ||
-           absl::c_any_of(w.pending_constraint_checks, [&](const auto& check) {
-             const auto* row =
-               std::get_if<std::shared_ptr<const RowConstraint>>(
-                 &check.constraint);
-             return row && (*row)->Oid() == oid;
-           });
-  };
-  if (absl::c_all_of(latest.GetConstraints(), [&](const auto& constraint) {
-        return !IsRowConstraint(*constraint) || checked(constraint->oid);
+  if (!latest ||
+      absl::c_all_of(latest->GetConstraints(), [&](const auto& constraint) {
+        return !IsRowConstraint(*constraint) ||
+               PassedRowConstraint(w, constraint->oid);
       })) {
-    return;
+    return nullptr;
   }
-  if (commit) {
-    ThrowConcurrentUpdate();
+  return latest;
+}
+
+void Writes::CatchUpRows(duckdb::ClientContext& context, StoreWrites& w) {
+  const auto* latest = UncheckedConstraintsEntry(w);
+  if (!latest) {
+    return;
   }
   std::optional<LiveSegments> live;
-  for (const auto& row : BindRowConstraints(context, latest)) {
-    if (checked(row->Oid())) {
+  for (const auto& row : BindRowConstraints(context, *latest)) {
+    if (PassedRowConstraint(w, row->Oid())) {
       continue;
     }
     if (absl::c_any_of(w.changes.patches, [&](const SegmentPatch& patch) {
@@ -2092,7 +2096,7 @@ void Writes::CatchUpRows(duckdb::ClientContext& context, StoreWrites& w,
                         CheckedRows::New);
     });
   }
-  w.checked_constraints_entry = &latest;
+  w.checked_constraints_entry = latest;
 }
 
 void Writes::CatchUpKeys(duckdb::ClientContext& context, StoreWrites& w) {
@@ -2334,7 +2338,7 @@ void Writes::PrepareCommit(duckdb::ClientContext& context) {
     if (w.prepared) {
       RequireWritable(w);
       CatchUpKeys(context, w);
-      CatchUpRows(context, w, false);
+      CatchUpRows(context, w);
       SDB_PARK_ONCE_ON_FAILURE("search_commit_prepared");
     }
   }
@@ -2362,7 +2366,9 @@ std::vector<LogSection> Writes::TakeLog(duckdb::ClientContext& context) {
   for (auto& [store_id, w] : _writes) {
     if (w.prepared) {
       CatchUpKeys(context, w);
-      CatchUpRows(context, w, true);
+      if (UncheckedConstraintsEntry(w)) {
+        ThrowConcurrentUpdate();
+      }
     }
     FinishPendingChecks(context, w);
   }

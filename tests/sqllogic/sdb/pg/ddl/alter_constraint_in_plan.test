@@ -172,6 +172,51 @@ statement ok
 DROP TABLE acip_own
 
 
+# A constraint another transaction committed on a column this one updated in
+# place fails its commit with a serialization failure: the patched rows cannot
+# be checked.
+statement ok
+CREATE TABLE acip_patch (a int, b int)
+
+
+statement ok
+INSERT INTO acip_patch VALUES (1, 1), (2, 2)
+
+
+connection writer
+statement ok
+BEGIN
+
+
+connection writer
+statement ok
+UPDATE acip_patch SET b = 5 WHERE a = 1
+
+
+connection default
+statement ok
+ALTER TABLE acip_patch ADD CONSTRAINT acip_patch_b_pos CHECK (b > 0)
+
+
+connection writer
+statement error
+COMMIT
+----
+db error: ERROR: could not serialize access due to concurrent update
+
+
+query
+SELECT a, b FROM acip_patch ORDER BY a
+----
+a	b
+1	1
+2	2
+
+
+statement ok
+DROP TABLE acip_patch
+
+
 query
 SELECT conname FROM pg_constraint WHERE conrelid = 'acip'::regclass AND contype = 'c' ORDER BY conname
 ----
