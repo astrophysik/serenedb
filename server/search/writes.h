@@ -110,12 +110,12 @@ struct StoreWrites {
   size_t checked_segments = 0;
   std::optional<LiveSegments> checked;
   bool merge_inserted = false;
-  struct VerifiedConstraint {
+  struct PendingConstraintCheck {
     std::variant<KeySpec, std::shared_ptr<const RowConstraint>> constraint;
     const catalog::SearchTableEntry* table = nullptr;
     std::shared_ptr<const StoreVersion> checked_version;
   };
-  std::vector<VerifiedConstraint> verified;
+  std::vector<PendingConstraintCheck> pending_constraint_checks;
   const catalog::SearchTableEntry* checked_constraints_entry = nullptr;
   // The unique keys of the rows this transaction removed, for every unique
   // key a foreign key references, and how many of them were checked; a key
@@ -333,10 +333,10 @@ class Writes {
                        const catalog::SearchTableEntry& table,
                        const KeySpec& spec);
 
-  void RecordVerified(const catalog::SearchTableEntry& table,
-                      std::shared_ptr<const RowConstraint> constraint);
+  void AddPendingCheck(const catalog::SearchTableEntry& table,
+                       std::shared_ptr<const RowConstraint> constraint);
 
-  void CatchUpVerified(duckdb::ClientContext& context, const Store& store);
+  void CatchUpPendingChecks(duckdb::ClientContext& context, const Store& store);
 
   void PrepareCommit(duckdb::ClientContext& context);
   std::vector<LogSection> TakeLog(duckdb::ClientContext& context);
@@ -387,11 +387,11 @@ class Writes {
                         bool commit);
   void CatchUpKeys(duckdb::ClientContext& context, StoreWrites& w);
   void CatchUpRows(duckdb::ClientContext& context, StoreWrites& w, bool commit);
-  bool StillDeclared(const StoreWrites::VerifiedConstraint& verified) const;
+  bool StillDeclared(const StoreWrites::PendingConstraintCheck& check) const;
   uint64_t CheckSince(duckdb::ClientContext& context, StoreWrites& w,
-                      const StoreWrites::VerifiedConstraint& verified,
+                      const StoreWrites::PendingConstraintCheck& check,
                       const LiveSegments& now);
-  void CheckVerified(duckdb::ClientContext& context, StoreWrites& w);
+  void FinishPendingChecks(duckdb::ClientContext& context, StoreWrites& w);
   std::shared_ptr<const StoreVersion> VerifyAllReferences(
     duckdb::ClientContext& context, const catalog::SearchTableEntry& table,
     const KeySpec& spec);

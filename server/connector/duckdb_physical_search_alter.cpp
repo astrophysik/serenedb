@@ -139,7 +139,7 @@ class AlterGlobalState final : public duckdb::GlobalSinkState {
     for (const auto& constraint : search::BindRowConstraints(context, table)) {
       if (!absl::c_linear_search(_declared_row_constraints,
                                  constraint->Oid())) {
-        writes.RecordVerified(table, constraint);
+        writes.AddPendingCheck(table, constraint);
         added.push_back(constraint);
       }
     }
@@ -147,8 +147,8 @@ class AlterGlobalState final : public duckdb::GlobalSinkState {
       added, _added_constraints, [](const auto& lhs, const auto& rhs) {
         return lhs->Type() == rhs->Type() && lhs->Name() == rhs->Name();
       }));
+
     if (_adds_key) {
-      // todo Is it Ok?
       table.RewriteRows(context);
       for (const auto& spec : table.KeySpecs()) {
         if (!absl::c_linear_search(_declared_keys, spec.key.field)) {
@@ -157,7 +157,7 @@ class AlterGlobalState final : public duckdb::GlobalSinkState {
       }
       table.AdoptAsWritten(context);
     }
-    writes.CatchUpVerified(context, *_store);
+    writes.CatchUpPendingChecks(context, *_store);
     _floor = {};
   }
 

@@ -1244,14 +1244,14 @@ std::vector<ChangedSegment> ChangedRows(const StoreVersion& base,
 }  // namespace
 
 uint64_t Writes::CheckSince(duckdb::ClientContext& context, StoreWrites& w,
-                            const StoreWrites::VerifiedConstraint& verified,
+                            const StoreWrites::PendingConstraintCheck& check,
                             const LiveSegments& now) {
-  if (verified.checked_version == now.State()) {
+  if (check.checked_version == now.State()) {
     return 0;
   }
   uint64_t read = 0;
-  if (const auto* row = std::get_if<std::shared_ptr<const RowConstraint>>(
-        &verified.constraint)) {
+  if (const auto* row =
+        std::get_if<std::shared_ptr<const RowConstraint>>(&check.constraint)) {
     std::optional<LiveSegments> own;
     if (!w.changes.patches.empty()) {
       std::vector<std::shared_ptr<const irs::DocRemoval>> skipped{
@@ -1264,8 +1264,7 @@ uint64_t Writes::CheckSince(duckdb::ClientContext& context, StoreWrites& w,
       skipped.push_back(std::move(patched));
       own.emplace(now.State(), skipped);
     }
-    const auto changed =
-      ChangedRows(*verified.checked_version, own ? *own : now);
+    const auto changed = ChangedRows(*check.checked_version, own ? *own : now);
     std::atomic<uint64_t> checked = 0;
     irs::On(context)(changed.size(), [&](size_t i) {
       checked.fetch_add((*row)->CheckSegment(
@@ -1275,8 +1274,8 @@ uint64_t Writes::CheckSince(duckdb::ClientContext& context, StoreWrites& w,
     });
     return checked.load(std::memory_order_relaxed);
   }
-  const auto& spec = std::get<KeySpec>(verified.constraint);
-  const LiveSegments seen{verified.checked_version, {}};
+  const auto& spec = std::get<KeySpec>(check.constraint);
+  const LiveSegments seen{check.checked_version, {}};
   const auto added = [&](uint64_t id) { return !seen.Find(id); };
   std::vector<KeyProbe::Segment> segments;
   for (const auto& live_segment : now.Segments()) {
@@ -1293,7 +1292,7 @@ uint64_t Writes::CheckSince(duckdb::ClientContext& context, StoreWrites& w,
     return 0;
   }
   if (spec.kind == KeyKind::Reference) {
-    const auto& table = *verified.table;
+    const auto& table = *check.table;
     const auto* parent = ReferencedTable(table, spec, Latest(table));
     if (!parent || spec.referenced_field == 0) {
       ForEachSegmentKey(segments, spec.key.field,
@@ -1323,21 +1322,22 @@ uint64_t Writes::CheckSince(duckdb::ClientContext& context, StoreWrites& w,
   return read;
 }
 
-void Writes::CheckVerified(duckdb::ClientContext& context, StoreWrites& w) {
-  if (w.verified.empty() || w.dropping) {
+void Writes::FinishPendingChecks(duckdb::ClientContext& context,
+                                 StoreWrites& w) {
+  if (w.pending_constraint_checks.empty() || w.dropping) {
     return;
   }
   const LiveSegments now{w.store->State(), w.changes.removals};
-  for (const auto& verified : w.verified) {
-    if (StillDeclared(verified)) {
-      CheckSince(context, w, verified, now);
+  for (const auto& check : w.pending_constraint_checks) {
+    if (StillDeclared(check)) {
+      CheckSince(context, w, check, now);
     }
   }
 }
 
 bool Writes::StillDeclared(
-  const StoreWrites::VerifiedConstraint& verified) const {
-  const auto& table = *verified.table;
+  const StoreWrites::PendingConstraintCheck& check) const {
+  const auto& table = *check.table;
   const auto latest = Latest(table);
   const auto* current = dynamic_cast<const catalog::SearchTableEntry*>(
     table.catalog.Cast<catalog::BaseCatalog>()
@@ -1349,11 +1349,11 @@ bool Writes::StillDeclared(
                                        return constraint->oid == oid;
                                      });
   };
-  if (const auto* row = std::get_if<std::shared_ptr<const RowConstraint>>(
-        &verified.constraint)) {
+  if (const auto* row =
+        std::get_if<std::shared_ptr<const RowConstraint>>(&check.constraint)) {
     return declares((*row)->Oid());
   }
-  const auto field = std::get<KeySpec>(verified.constraint).key.field;
+  const auto field = std::get<KeySpec>(check.constraint).key.field;
   if (declares(field)) {
     return true;
   }
@@ -1966,9 +1966,10 @@ void Writes::VerifyReferences(duckdb::ClientContext& context,
   }
   auto& w = EnsureStoreWrites(table.Storage());
   absl::MutexLock lock{&w.mutex};
-  w.verified.push_back({.constraint = spec,
-                        .table = &table,
-                        .checked_version = std::move(checked)});
+  w.pending_constraint_checks.push_back(
+    {.constraint = spec,
+     .table = &table,
+     .checked_version = std::move(checked)});
 }
 
 void Writes::VerifyUniqueKey(duckdb::ClientContext& context,
@@ -1989,22 +1990,23 @@ void Writes::VerifyUniqueKey(duckdb::ClientContext& context,
                     });
   auto& w = EnsureStoreWrites(store);
   absl::MutexLock lock{&w.mutex};
-  w.verified.push_back({.constraint = spec,
-                        .table = &table,
-                        .checked_version = std::move(read.state)});
+  w.pending_constraint_checks.push_back(
+    {.constraint = spec,
+     .table = &table,
+     .checked_version = std::move(read.state)});
 }
 
-void Writes::RecordVerified(const catalog::SearchTableEntry& table,
-                            std::shared_ptr<const RowConstraint> constraint) {
+void Writes::AddPendingCheck(const catalog::SearchTableEntry& table,
+                             std::shared_ptr<const RowConstraint> constraint) {
   auto& w = EnsureStoreWrites(table.Storage());
   absl::MutexLock lock{&w.mutex};
-  w.verified.push_back({.constraint = std::move(constraint),
-                        .table = &table,
-                        .checked_version = SnapshotState(w)});
+  w.pending_constraint_checks.push_back({.constraint = std::move(constraint),
+                                         .table = &table,
+                                         .checked_version = SnapshotState(w)});
 }
 
-void Writes::CatchUpVerified(duckdb::ClientContext& context,
-                             const Store& store) {
+void Writes::CatchUpPendingChecks(duckdb::ClientContext& context,
+                                  const Store& store) {
   const auto passes = GetIntSetting(context, "sdb_constraint_catch_up_passes");
   const uint64_t small_pass =
     GetIntSetting(context, "sdb_constraint_catch_up_rows");
@@ -2013,13 +2015,14 @@ void Writes::CatchUpVerified(duckdb::ClientContext& context,
     return;
   }
   absl::MutexLock lock{&w->mutex};
-  for (uint32_t pass = 0; pass != passes && !w->verified.empty(); ++pass) {
+  for (uint32_t pass = 0;
+       pass != passes && !w->pending_constraint_checks.empty(); ++pass) {
     const LiveSegments now{store.State(), w->changes.removals};
     uint64_t read = 0;
-    for (auto& verified : w->verified) {
-      if (StillDeclared(verified)) {
-        read += CheckSince(context, *w, verified, now);
-        verified.checked_version = now.State();
+    for (auto& check : w->pending_constraint_checks) {
+      if (StillDeclared(check)) {
+        read += CheckSince(context, *w, check, now);
+        check.checked_version = now.State();
       }
     }
     if (read < small_pass) {
@@ -2355,7 +2358,7 @@ std::vector<LogSection> Writes::TakeLog(duckdb::ClientContext& context) {
       CatchUpKeys(context, w);
       CatchUpRows(context, w, true);
     }
-    CheckVerified(context, w);
+    FinishPendingChecks(context, w);
   }
   const auto latest = [&](const ReferenceCheck& check) {
     const auto* parent =
@@ -2408,7 +2411,7 @@ std::vector<absl::Mutex*> Writes::CommitMutexes(
   std::span<const std::shared_ptr<Store>> layouts) const {
   std::vector<absl::Mutex*> mutexes;
   for (const auto& [store_id, w] : _writes) {
-    if (w.prepared || !w.verified.empty()) {
+    if (w.prepared || !w.pending_constraint_checks.empty()) {
       mutexes.push_back(&w.store->CommitMutex());
     }
   }
