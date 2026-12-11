@@ -56,13 +56,8 @@ bool IsRowConstraint(const duckdb::Constraint& constraint) noexcept;
 std::vector<duckdb::idx_t> RowConstraintOids(
   const duckdb::TableCatalogEntry& table);
 
-struct AddedConstraints {
-  std::vector<duckdb::unique_ptr<duckdb::Constraint>> row_constraints;
-  bool adds_key = false;
-};
-
-AddedConstraints ConstraintsAddedBy(const duckdb::TableCatalogEntry& table,
-                                    const duckdb::AlterTableInfo& info);
+std::vector<duckdb::unique_ptr<duckdb::Constraint>> RowConstraintsAddedBy(
+  const duckdb::TableCatalogEntry& table, const duckdb::AlterTableInfo& info);
 
 duckdb::unique_ptr<duckdb::ParsedExpression> ConstraintViolationPredicate(
   duckdb::Binder& binder, const duckdb::TableCatalogEntry& table,

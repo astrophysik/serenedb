@@ -1188,7 +1188,7 @@ duckdb::unique_ptr<duckdb::CatalogEntry>
 SearchTableEntry::AddVerifiedConstraints(duckdb::ClientContext& context,
                                          duckdb::AlterTableInfo& info) {
   auto definition = Definition();
-  for (auto& added : search::ConstraintsAddedBy(*this, info).row_constraints) {
+  for (auto& added : search::RowConstraintsAddedBy(*this, info)) {
     definition->constraints.push_back(std::move(added));
   }
   return Altered(context, info, std::move(definition));
@@ -1372,7 +1372,7 @@ duckdb::unique_ptr<duckdb::CatalogEntry> SearchTableEntry::AddKeyConstraint(
   }
   auto definition = Definition();
   definition->constraints.push_back(constraint.Copy());
-  for (auto& added : search::ConstraintsAddedBy(*this, info).row_constraints) {
+  for (auto& added : search::RowConstraintsAddedBy(*this, info)) {
     definition->constraints.push_back(std::move(added));
   }
   auto altered = Altered(context, info, std::move(definition));

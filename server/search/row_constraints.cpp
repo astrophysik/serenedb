@@ -28,7 +28,6 @@
 #include <duckdb/common/vector_operations/vector_operations.hpp>
 #include <duckdb/execution/expression_executor.hpp>
 #include <duckdb/parser/constraints/check_constraint.hpp>
-#include <duckdb/parser/constraints/foreign_key_constraint.hpp>
 #include <duckdb/parser/constraints/not_null_constraint.hpp>
 #include <duckdb/parser/constraints/unique_constraint.hpp>
 #include <duckdb/parser/expression/cast_expression.hpp>
@@ -71,9 +70,9 @@ std::vector<duckdb::idx_t> RowConstraintOids(
   return oids;
 }
 
-AddedConstraints ConstraintsAddedBy(const duckdb::TableCatalogEntry& table,
-                                    const duckdb::AlterTableInfo& info) {
-  AddedConstraints added;
+std::vector<duckdb::unique_ptr<duckdb::Constraint>> RowConstraintsAddedBy(
+  const duckdb::TableCatalogEntry& table, const duckdb::AlterTableInfo& info) {
+  std::vector<duckdb::unique_ptr<duckdb::Constraint>> added;
   const auto apply_not_null = [&](duckdb::LogicalIndex column) {
     if (absl::c_none_of(
           table.GetConstraints(),
@@ -82,8 +81,7 @@ AddedConstraints ConstraintsAddedBy(const duckdb::TableCatalogEntry& table,
                    constraint->Cast<duckdb::NotNullConstraint>().index ==
                      column;
           })) {
-      added.row_constraints.push_back(
-        duckdb::make_uniq<duckdb::NotNullConstraint>(column));
+      added.push_back(duckdb::make_uniq<duckdb::NotNullConstraint>(column));
     }
   };
   if (info.alter_table_type == duckdb::AlterTableType::SET_NOT_NULL) {
@@ -100,25 +98,17 @@ AddedConstraints ConstraintsAddedBy(const duckdb::TableCatalogEntry& table,
   const auto& constraint = *info.Cast<duckdb::AddConstraintInfo>().constraint;
   switch (constraint.type) {
     case duckdb::ConstraintType::CHECK:
-      added.row_constraints.push_back(constraint.Copy());
+      added.push_back(constraint.Copy());
       break;
     case duckdb::ConstraintType::UNIQUE: {
       const auto& unique = constraint.Cast<duckdb::UniqueConstraint>();
-      if (unique.IsPrimaryKey()) {
-        if (table.GetPrimaryKey()) {
-          break;
-        }
+      if (unique.IsPrimaryKey() && !table.GetPrimaryKey()) {
         for (const auto column : unique.GetLogicalIndexes(table.GetColumns())) {
           apply_not_null(column);
         }
       }
-      added.adds_key = true;
       break;
     }
-    case duckdb::ConstraintType::FOREIGN_KEY:
-      added.adds_key = constraint.Cast<duckdb::ForeignKeyConstraint>()
-                         .info.IsAppendConstraint();
-      break;
     default:
       break;
   }

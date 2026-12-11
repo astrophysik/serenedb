@@ -24,6 +24,7 @@
 
 #include <duckdb/common/vector_operations/vector_operations.hpp>
 #include <duckdb/main/table_description.hpp>
+#include <duckdb/parser/constraints/foreign_key_constraint.hpp>
 #include <duckdb/parser/constraints/not_null_constraint.hpp>
 #include <duckdb/parser/expression/columnref_expression.hpp>
 #include <duckdb/parser/expression/conjunction_expression.hpp>
@@ -94,22 +95,35 @@ const SearchTableEntry& TableToAlter(duckdb::ClientContext& context,
     .Cast<SearchTableEntry>();
 }
 
+bool AddsKey(const duckdb::AlterTableInfo& info) {
+  if (info.IsAddUniqueConstraint()) {
+    return true;
+  }
+  if (info.alter_table_type != duckdb::AlterTableType::ADD_CONSTRAINT) {
+    return false;
+  }
+  const auto& constraint = *info.Cast<duckdb::AddConstraintInfo>().constraint;
+  return constraint.type == duckdb::ConstraintType::FOREIGN_KEY &&
+         constraint.Cast<duckdb::ForeignKeyConstraint>()
+           .info.IsAppendConstraint();
+}
+
 class AlterGlobalState final : public duckdb::GlobalSinkState {
  public:
-  AlterGlobalState(duckdb::ClientContext& context,
-                   const SearchTableEntry& table,
-                   const duckdb::AlterTableInfo& info,
-                   const search::AddedConstraints& added)
+  AlterGlobalState(
+    duckdb::ClientContext& context, const SearchTableEntry& table,
+    const duckdb::AlterTableInfo& info,
+    std::span<const duckdb::unique_ptr<duckdb::Constraint>> added)
     : _declared_row_constraints{search::RowConstraintOids(table)},
       _info{info},
       _store{table.Storage()},
-      _adds_key{added.adds_key} {
+      _adds_key{AddsKey(info)} {
     for (const auto& spec : table.KeySpecs()) {
       _declared_keys.push_back(spec.key.field);
     }
     auto binder =
       duckdb::Binder::CreateTableBinder(context, table.ParentSchema(context));
-    for (const auto& constraint : added.row_constraints) {
+    for (const auto& constraint : added) {
       _added_constraints.push_back(
         std::make_shared<const search::RowConstraint>(
           table,
@@ -181,8 +195,8 @@ duckdb::unique_ptr<duckdb::LogicalOperator> BindConstraintAlter(
       *info->Cast<duckdb::AddConstraintInfo>().constraint, table.name,
       table.GetColumns());
   }
-  auto added = search::ConstraintsAddedBy(table, *info);
-  for (const auto& constraint : added.row_constraints) {
+  auto added = search::RowConstraintsAddedBy(table, *info);
+  for (const auto& constraint : added) {
     binder.BindConstraint(*constraint, table.name, table.GetColumns());
   }
   if (info->alter_table_type == duckdb::AlterTableType::ADD_CONSTRAINT) {
@@ -194,11 +208,10 @@ duckdb::unique_ptr<duckdb::LogicalOperator> BindConstraintAlter(
   duckdb::BaseTableRef ref{duckdb::TableDescription{info->GetQualifiedName()}};
   auto scan = binder.Bind(static_cast<duckdb::TableRef&>(ref));
   duckdb::unique_ptr<duckdb::LogicalOperator> child;
-  if (added.row_constraints.empty()) {
+  if (added.empty()) {
     child = duckdb::make_uniq<duckdb::LogicalEmptyResult>(std::move(scan.plan));
   } else {
-    child = ViolationScanPlan(binder, table, added.row_constraints,
-                              std::move(scan.plan));
+    child = ViolationScanPlan(binder, table, added, std::move(scan.plan));
   }
   auto alter = duckdb::make_uniq<duckdb::LogicalAlter>(
     duckdb::unique_ptr<duckdb::AlterInfo>{std::move(info)});
@@ -222,7 +235,7 @@ SereneDBSearchAlter::GetGlobalSinkState(duckdb::ClientContext& context) const {
   const auto& table = TableToAlter(context, alter);
   table.Storage()->ClaimLayout(context, table.name.GetIdentifierName(),
                                search::TableChange::Layout);
-  const auto added = search::ConstraintsAddedBy(table, alter);
+  const auto added = search::RowConstraintsAddedBy(table, alter);
   return duckdb::make_uniq<AlterGlobalState>(context, table, alter, added);
 }
 
