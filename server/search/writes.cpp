@@ -1339,19 +1339,26 @@ bool Writes::StillDeclared(
   const StoreWrites::VerifiedConstraint& verified) const {
   const auto& table = *verified.table;
   const auto latest = Latest(table);
-  const auto* row =
-    std::get_if<std::shared_ptr<const RowConstraint>>(&verified.constraint);
-  const auto oid =
-    row ? (*row)->Oid() : std::get<KeySpec>(verified.constraint).key.field;
-  if (const auto* current = TableByOid(table, table.oid, latest);
-      current &&
-      absl::c_any_of(current->GetConstraints(), [&](const auto& constraint) {
-        return constraint->oid == oid;
-      })) {
+  const auto* current = dynamic_cast<const catalog::SearchTableEntry*>(
+    table.catalog.Cast<catalog::BaseCatalog>()
+      .FindRelation(latest, table.oid)
+      .get());
+  const auto declares = [&](duckdb::idx_t oid) {
+    return current && absl::c_any_of(current->GetConstraints(),
+                                     [&](const auto& constraint) {
+                                       return constraint->oid == oid;
+                                     });
+  };
+  if (const auto* row = std::get_if<std::shared_ptr<const RowConstraint>>(
+        &verified.constraint)) {
+    return declares((*row)->Oid());
+  }
+  const auto field = std::get<KeySpec>(verified.constraint).key.field;
+  if (declares(field)) {
     return true;
   }
   const auto index =
-    table.catalog.Cast<catalog::BaseCatalog>().Oids().Find(latest, oid);
+    table.catalog.Cast<catalog::BaseCatalog>().Oids().Find(latest, field);
   return index && index->type == duckdb::CatalogType::INDEX_ENTRY;
 }
 
@@ -2026,7 +2033,10 @@ void Writes::CatchUpRows(duckdb::ClientContext& context, StoreWrites& w,
   if (!w.table || !HasOwnRows(w)) {
     return;
   }
-  const auto* found = TableByOid(*w.table, w.table->oid, Latest(*w.table));
+  const auto* found = dynamic_cast<const catalog::SearchTableEntry*>(
+    w.table->catalog.Cast<catalog::BaseCatalog>()
+      .FindRelation(Latest(*w.table), w.table->oid)
+      .get());
   if (!found) {
     return;
   }
@@ -2081,7 +2091,10 @@ void Writes::CatchUpKeys(duckdb::ClientContext& context, StoreWrites& w) {
     return;
   }
   const auto known = w.keys.size();
-  const auto* declaring = TableByOid(*w.table, w.table->oid, Latest(*w.table));
+  const auto* declaring = dynamic_cast<const catalog::SearchTableEntry*>(
+    w.table->catalog.Cast<catalog::BaseCatalog>()
+      .FindRelation(Latest(*w.table), w.table->oid)
+      .get());
   AddKeys(w, declaring ? *declaring : *w.table);
   if (w.keys.empty() && !w.removed_rows && !w.changes.truncate) {
     return;

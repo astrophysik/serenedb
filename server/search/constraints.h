@@ -59,11 +59,6 @@ TableKeys ResolveTableKeys(const catalog::SearchTableEntry& table,
 bool IndexesColumn(const catalog::InvertedIndexConfig& config,
                    irs::field_id column) noexcept;
 
-// The search table `oid` in the catalog of `table`, as `transaction` sees it.
-const catalog::SearchTableEntry* TableByOid(
-  const catalog::SearchTableEntry& table, duckdb::idx_t oid,
-  duckdb::CatalogTransaction transaction);
-
 // The table reference key `spec` of `table` references, as `transaction`
 // sees it.
 const catalog::SearchTableEntry* ReferencedTable(
